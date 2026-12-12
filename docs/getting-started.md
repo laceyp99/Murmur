@@ -145,7 +145,9 @@ itself; otherwise it ships with the next release.
 
 On each merge to `main`, the release workflow reads `project.version`. If its
 `v<version>` tag does not exist, it builds the Windows app with CPU-only Torch,
-packs it with Velopack's `vpk` CLI, and publishes a GitHub Release. The release
+packs it with Velopack's `vpk pack --runtime win-x64`, and publishes a GitHub
+Release. The installer and updater match the 64-bit app and keep the existing
+`win` update channel. The release
 carries the Setup installer, the full update package, a delta update from the
 previous release, and that version's changelog section as notes. Existing tags
 are skipped. A failed build publishes nothing, so the next push to `main`
@@ -159,7 +161,7 @@ flowchart LR
     Main --> Tag{Version tag exists?}
     Tag -->|Yes| Skip[Skip]
     Tag -->|No| Build[Build and self-check]
-    Build --> Pack[vpk pack with delta]
+    Build --> Pack[vpk pack for win-x64 with delta]
     Pack --> Release[Tag and GitHub Release]
 ```
 

@@ -95,7 +95,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           vpk pack --packId murmur --packVersion $env:VERSION --packTitle murmur `
             --packDir dist\murmur --mainExe murmur.exe --icon build\windows\murmur.ico `
-            --releaseNotes release-notes.md --outputDir releases
+            --runtime win-x64 --releaseNotes release-notes.md --outputDir releases
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           vpk upload github --repoUrl $repo --token $env:GH_TOKEN --outputDir releases `
             --tag "v$env:VERSION" --releaseName "murmur v$env:VERSION" `
