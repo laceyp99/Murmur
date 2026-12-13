@@ -102,8 +102,10 @@ line-length = 88
 line-ending = "lf"
 
 [tool.ruff.lint]
-select = ["A", "ASYNC", "B", "C4", "C90", "DTZ", "E4", "E7", "E9", "ERA", "F", "FLY", "FURB", "G", "I", "ISC", "LOG", "N", "NPY", "PERF", "PGH", "PIE", "PLE", "PT", "PTH", "RET", "RSE", "RUF", "S110", "S112", "SIM", "T10", "T20", "TC", "TID251", "UP", "W605"]
+select = ["A", "ANN", "ASYNC", "B", "C4", "C90", "DTZ", "E4", "E7", "E9", "ERA", "F", "FLY", "FURB", "G", "I", "ISC", "LOG", "N", "NPY", "PERF", "PGH", "PIE", "PLE", "PT", "PTH", "RET", "RSE", "RUF", "S110", "S112", "SIM", "T10", "T20", "TC", "TID251", "UP", "W605"]
 
+# Allow explicit Any at dynamic library boundaries.
+ignore = ["ANN401"]
 logger-objects = ["src.diagnostics"]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
@@ -111,7 +113,13 @@ logger-objects = ["src.diagnostics"]
 
 [tool.ruff.lint.per-file-ignores]
 "src/diagnostics.py" = ["TID251"]
-"tests/**/*.py" = ["T20", "TID251"]
+"tests/**/*.py" = ["ANN", "T20", "TID251"]
+# Temporary exceptions removed as each module is annotated.
+"src/usage_stats.py" = ["ANN"]
+"src/statistics_view.py" = ["ANN"]
+"src/recording_overlay.py" = ["ANN"]
+"src/tray.py" = ["ANN"]
+"src/settings_gui.py" = ["ANN"]
 "tools/**/*.py" = ["T20", "TID251"]
 ".github/scripts/**/*.py" = ["T20", "TID251"]
 

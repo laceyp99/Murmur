@@ -31,8 +31,8 @@ class WebRTCVADSegmenter:
         self,
         settings: VADSettings | None = None,
         vad: Any = None,
-        **kwargs,
-    ):
+        **kwargs: int,
+    ) -> None:
         if settings is not None and kwargs:
             raise ValueError(
                 "Provide either settings or keyword VAD parameters, not both"

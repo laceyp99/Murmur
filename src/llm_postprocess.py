@@ -223,7 +223,7 @@ class OllamaClient:
         model_name: str,
         timeout: float = 5.0,
         client: Any | None = None,
-    ):
+    ) -> None:
         self.endpoint = endpoint
         self.model_name = model_name
         self.timeout = timeout
@@ -441,7 +441,7 @@ class LLMPostProcessor:
         client: OllamaClient,
         user_vocab: Iterable[str] = (),
         speaker_names: Iterable[str] = (),
-    ):
+    ) -> None:
         self.client = client
         self.user_vocab = tuple(user_vocab)
         self.speaker_names = tuple(speaker_names)

@@ -31,7 +31,7 @@ class Session:
     new attempt gets a new Session, so it cannot inherit stale flags.
     """
 
-    def __init__(self, session_id: int, request: RecordingRequest):
+    def __init__(self, session_id: int, request: RecordingRequest) -> None:
         # Increases per attempt; the overlay uses it to drop late older requests.
         self.id = session_id
         self.request = request

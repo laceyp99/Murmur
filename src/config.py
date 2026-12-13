@@ -224,7 +224,7 @@ def get_statistics_db_path() -> Path:
 class Config:
     """Manages application configuration."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.config_dir = get_app_data_dir()
         self.config_file = self.config_dir / "config.json"
         self._lock = threading.RLock()
@@ -269,7 +269,7 @@ class Config:
                     temp_file.unlink(missing_ok=True)
                 raise ConfigError("Failed to write config file") from exc
 
-    def _load(self):
+    def _load(self) -> None:
         """Load configuration from file or create default."""
         with self._lock:
             self._load_locked()
@@ -336,7 +336,7 @@ class Config:
             return
         self._config.update(persisted)
 
-    def _save(self):
+    def _save(self) -> None:
         """Save configuration to file."""
         with self._lock:
             self._save_config(self._config)
@@ -346,7 +346,7 @@ class Config:
         with self._lock:
             return self._config.get(key, default)
 
-    def set(self, key: str, value: Any):
+    def set(self, key: str, value: Any) -> None:
         """Set a configuration value and save."""
         self.update({key: value})
 

@@ -14,7 +14,6 @@ import time
 import tkinter as tk
 from ctypes import wintypes
 from tkinter import font as tkfont
-from typing import Any
 
 from . import diagnostics
 
@@ -88,7 +87,7 @@ class RecordingOverlay:
         self._master = master
         self._view_factory = view_factory or OverlayWindow
         self._clock = clock
-        self._view: Any = None
+        self._view: OverlayWindow | None = None
         self._failed = False
         self.state = HIDDEN
         self._session = None
@@ -183,6 +182,7 @@ class RecordingOverlay:
         return True
 
     def _render(self):
+        assert self._view is not None
         self._view.show(self.state, self._message, self._clock() - self._started_at)
 
     def _hide(self):
@@ -250,7 +250,7 @@ class OverlayWindow:
         if sys.platform == "win32" and self._hwnd is None:
             window.destroy()
             raise RuntimeError("Could not make recording overlay passive")
-        self._geometry: Any = None
+        self._geometry: tuple[int, int, int, int] | None = None
         self._visible = False
         self._state = HIDDEN
         self._cancel_callback = None
@@ -323,6 +323,7 @@ class OverlayWindow:
         tk.Label(
             tip, text="Cancel dictation", bg=_PILL_COLOR, fg=_ICON_COLOR, padx=8, pady=4
         ).pack()
+        assert self._geometry is not None
         x, y, width, _height = self._geometry
         tip.geometry(
             f"+{x + width - round(100 * self._scale)}+{y - round(32 * self._scale)}"
@@ -353,7 +354,11 @@ class OverlayWindow:
         width, height = overlay_size(state, text_width, self._scale)
         self._draw(state, message, elapsed, width, height)
 
-        if not self._visible or self._geometry[2:] != (width, height):
+        if (
+            not self._visible
+            or self._geometry is None
+            or self._geometry[2:] != (width, height)
+        ):
             x, y = overlay_position(
                 _primary_work_area(self._window), (width, height), self._scale
             )

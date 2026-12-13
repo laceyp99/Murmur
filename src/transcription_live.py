@@ -67,7 +67,7 @@ class LiveSegmentMetrics:
 class TranscriptAccumulator:
     """Store completed transcript chunks and expose them in segment order."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._chunks: dict[int, TranscriptChunk] = {}
         self._lock = threading.RLock()
 
@@ -119,7 +119,7 @@ class LiveTranscriptionWorker:
         queue_timeout_seconds: float = 0.1,
         max_segment_retries: int = 1,
         observer: ObservationCallback | None = None,
-    ):
+    ) -> None:
         self.transcriber = transcriber
         self.accumulator = accumulator
         self.on_segment_queued = on_segment_queued

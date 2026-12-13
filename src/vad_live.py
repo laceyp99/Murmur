@@ -27,8 +27,8 @@ class LiveVADSegmentationWorker:
         on_worker_degraded: Callable[[str], None] | None = None,
         vad: Any = None,
         queue_timeout_seconds: float = 0.1,
-        **kwargs,
-    ):
+        **kwargs: int,
+    ) -> None:
         if settings is not None and kwargs:
             raise ValueError(
                 "Provide either settings or keyword VAD parameters, not both"
