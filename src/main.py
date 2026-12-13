@@ -8,7 +8,7 @@ import sys
 import threading
 import time
 
-from . import updater
+from . import diagnostics, updater
 from .audio import AudioData, AudioRecorder
 from .autostart import set_autostart
 from .build_info import capture_build_info_in_background
@@ -108,6 +108,11 @@ class MurmurApp:
         """
         configure_windows_app_identity()
         self.config = get_config()
+        diagnostics.configure(
+            enabled=self.config.diagnostic_logging,
+            debug=self.config.diagnostic_debug,
+        )
+        diagnostics.debug("Initializing dictation services.")
         self.recorder = AudioRecorder()
         self.transcriber = Transcriber()
         self.segmenter: WebRTCVADSegmenter | None = None
@@ -120,7 +125,7 @@ class MurmurApp:
             self._usage_stats = get_usage_stats()
         except Exception:
             self._usage_stats = None
-            print("Warning: Usage statistics are unavailable.")
+            diagnostics.warning("Usage statistics are unavailable.")
         self.tray = TrayManager(
             on_exit_callback=self.stop,
             on_cancel_callback=self._on_recording_cancel,
@@ -155,14 +160,14 @@ class MurmurApp:
         )
 
         if preload_model:
-            print("Preloading Whisper model...")
+            diagnostics.info("Preloading Whisper model...")
             self.transcriber.load_model()
 
         # Autostart is optional; reconcile disabled choices as well as enabled ones.
         try:
             set_autostart(self.config.start_with_windows)
         except OSError as exc:
-            print(f"Warning: Could not sync Start with Windows: {exc}")
+            diagnostics.warning("Could not sync Start with Windows.", exception=exc)
 
     @property
     def _cancel_event(self) -> threading.Event:

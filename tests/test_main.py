@@ -423,7 +423,7 @@ def test_on_live_segment_ready_queues_segment_for_background_transcription():
 @pytest.mark.parametrize("enabled", [False, True])
 @pytest.mark.parametrize("registry_fails", [False, True])
 def test_init_preloads_whisper_and_reconciles_autostart(
-    monkeypatch, enabled, registry_fails, capsys
+    monkeypatch, enabled, registry_fails, capsys, tmp_path
 ):
     fake_transcriber = FakeTranscriber()
     fake_recorder = FakeRecorder(audio_data=None)
@@ -431,7 +431,10 @@ def test_init_preloads_whisper_and_reconciles_autostart(
         ollama_enabled=True,
         ollama_preload_model=True,
         start_with_windows=enabled,
+        diagnostic_logging=True,
+        diagnostic_debug=False,
     )
+    monkeypatch.setenv("APPDATA", str(tmp_path))
     identity_calls = []
     autostart_calls = []
 
@@ -455,7 +458,18 @@ def test_init_preloads_whisper_and_reconciles_autostart(
     monkeypatch.setattr(main_module, "TrayManager", lambda **kwargs: SimpleNamespace())
     monkeypatch.setattr(main_module, "get_media_controller", lambda: SimpleNamespace())
 
-    main_module.MurmurApp(preload_model=True)
+    try:
+        main_module.MurmurApp(preload_model=True)
+    finally:
+        main_module.diagnostics.configure(enabled=False, debug=False)
+
+    log = (main_module.diagnostics.log_directory() / "murmur.log").read_text(
+        encoding="utf-8"
+    )
+    assert "Preloading Whisper model" in log
+    assert "Initializing dictation services" not in log
+    assert ("Could not sync Start with Windows" in log) is registry_fails
+    assert "access denied" not in log
 
     assert fake_transcriber.load_model_calls == 1
     assert fake_transcriber.warm_llm_post_processor_calls == 0

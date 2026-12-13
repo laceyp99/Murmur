@@ -148,6 +148,8 @@ def autostart_window(monkeypatch):
         "lang": "language",
         "overlay": "show_recording_overlay",
         "logging": "enable_logging",
+        "diagnostic_logging": "diagnostic_logging",
+        "diagnostic_debug": "diagnostic_debug",
         "pause_media": "pause_media_while_recording",
         "keep_microphone_ready": "keep_microphone_ready",
         "autostart": "start_with_windows",
@@ -164,7 +166,57 @@ def autostart_window(monkeypatch):
     window._close = Mock()
     monkeypatch.setattr(settings_module, "is_hotkey_valid", lambda value: True)
     monkeypatch.setattr(settings_module, "messagebox", Mock())
+    monkeypatch.setattr(settings_module, "diagnostics", Mock())
     return window
+
+
+@pytest.mark.parametrize(
+    ("enabled", "debug"), [(True, False), (True, True), (False, True)]
+)
+def test_save_diagnostics_independently_of_training(
+    autostart_window, monkeypatch, enabled, debug
+):
+    window = autostart_window
+    monkeypatch.setattr(settings_module, "is_autostart_enabled", lambda: False)
+    window.diagnostic_logging_var.set(enabled)
+    window.diagnostic_debug_var.set(debug)
+
+    window._save()
+
+    assert window.config.diagnostic_logging is enabled
+    assert window.config.diagnostic_debug is debug
+    settings_module.diagnostics.configure.assert_called_once_with(
+        enabled=enabled, debug=debug
+    )
+    settings_module.messagebox.askyesno.assert_not_called()
+    assert window.config.enable_logging is False
+    assert window.config.get("logging_consent_updated_at") is None
+
+
+def test_open_logs_folder_before_logging_is_enabled(
+    autostart_window, monkeypatch, tmp_path
+):
+    folder = tmp_path / "logs"
+    settings_module.diagnostics.log_directory.return_value = folder
+    open_folder = Mock()
+    monkeypatch.setattr(settings_module.os, "startfile", open_folder, raising=False)
+    autostart_window._open_logs_folder()
+    assert folder.is_dir()
+    open_folder.assert_called_once_with(folder)
+    settings_module.diagnostics.configure.assert_not_called()
+
+
+def test_delete_diagnostics_requires_confirmation_and_reports_failure(autostart_window):
+    messages = settings_module.messagebox
+    delete = settings_module.diagnostics.delete_logs
+    messages.askyesno.side_effect = [False, True]
+    autostart_window._delete_diagnostic_logs()
+    delete.assert_not_called()
+    delete.side_effect = PermissionError()
+    autostart_window._delete_diagnostic_logs()
+    delete.assert_called_once_with()
+    messages.showerror.assert_called_once()
+    messages.showinfo.assert_not_called()
 
 
 @pytest.mark.parametrize("enabled", [False, True])
@@ -289,6 +341,7 @@ def test_config_failure_restores_autostart_or_reports_rollback_failure(
 
     window._save()
 
+    settings_module.diagnostics.configure.assert_not_called()
     assert [call.args for call in apply.call_args_list] == [(enabled,), (not enabled,)]
     assert window.config.start_with_windows is not enabled
     assert window.autostart_var.get() is (enabled if rollback_fails else not enabled)
@@ -991,6 +1044,8 @@ def test_save_stamps_logging_consent_and_enables_logger(monkeypatch):
     window.lang_var = FakeValue("")
     window.overlay_var = FakeValue(False)
     window.logging_var = FakeValue(True)
+    window.diagnostic_logging_var = FakeValue(False)
+    window.diagnostic_debug_var = FakeValue(False)
     window.pause_media_var = FakeValue(False)
     window.keep_microphone_ready_var = FakeValue(True)
     window.autostart_var = FakeValue(True)
@@ -1014,6 +1069,8 @@ def test_save_stamps_logging_consent_and_enables_logger(monkeypatch):
         ("language", None),
         ("show_recording_overlay", False),
         ("enable_logging", True),
+        ("diagnostic_logging", False),
+        ("diagnostic_debug", False),
         ("start_with_windows", True),
         ("pause_media_while_recording", False),
         ("keep_microphone_ready", True),
@@ -1073,6 +1130,8 @@ def test_save_rejects_invalid_hotkey_without_persisting_changes(monkeypatch):
     window.lang_var = FakeValue("")
     window.overlay_var = FakeValue(True)
     window.logging_var = FakeValue(False)
+    window.diagnostic_logging_var = FakeValue(False)
+    window.diagnostic_debug_var = FakeValue(False)
     window.pause_media_var = FakeValue(True)
     window.keep_microphone_ready_var = FakeValue(False)
     window.autostart_var = FakeValue(False)
@@ -1121,6 +1180,8 @@ def test_save_rejects_non_numeric_setting_and_restores_persisted_value(monkeypat
     window.lang_var = FakeValue("")
     window.overlay_var = FakeValue(True)
     window.logging_var = FakeValue(False)
+    window.diagnostic_logging_var = FakeValue(False)
+    window.diagnostic_debug_var = FakeValue(False)
     window.pause_media_var = FakeValue(True)
     window.keep_microphone_ready_var = FakeValue(False)
     window.autostart_var = FakeValue(False)
@@ -1201,6 +1262,8 @@ def test_save_rejects_non_finite_numeric_setting(monkeypatch):
     window.lang_var = FakeValue("")
     window.overlay_var = FakeValue(True)
     window.logging_var = FakeValue(False)
+    window.diagnostic_logging_var = FakeValue(False)
+    window.diagnostic_debug_var = FakeValue(False)
     window.pause_media_var = FakeValue(True)
     window.keep_microphone_ready_var = FakeValue(False)
     window.autostart_var = FakeValue(False)
@@ -1256,6 +1319,8 @@ def test_save_rejects_blank_ollama_settings_when_cleanup_enabled(
     window.lang_var = FakeValue("")
     window.overlay_var = FakeValue(True)
     window.logging_var = FakeValue(False)
+    window.diagnostic_logging_var = FakeValue(False)
+    window.diagnostic_debug_var = FakeValue(False)
     window.pause_media_var = FakeValue(True)
     window.keep_microphone_ready_var = FakeValue(False)
     window.autostart_var = FakeValue(False)
@@ -1372,6 +1437,8 @@ def test_save_accepts_supported_or_auto_detect_language(monkeypatch, language):
     window.lang_var = FakeValue(language)
     window.overlay_var = FakeValue(True)
     window.logging_var = FakeValue(False)
+    window.diagnostic_logging_var = FakeValue(False)
+    window.diagnostic_debug_var = FakeValue(False)
     window.pause_media_var = FakeValue(True)
     window.keep_microphone_ready_var = FakeValue(False)
     window.autostart_var = FakeValue(False)
