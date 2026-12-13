@@ -12,7 +12,7 @@ import weakref
 from ctypes import wintypes
 from datetime import datetime
 from tkinter import filedialog, messagebox
-from typing import Any
+from typing import Any, Literal
 
 import customtkinter as ctk
 from PIL import Image
@@ -1568,7 +1568,9 @@ class SettingsWindow:
         self._statistics_body.grid_columnconfigure(0, weight=1)
         self.root.after(0, self._refresh_statistics)
 
-    def _statistics_request(self, operation, path=None):
+    def _statistics_request(
+        self, operation: Literal["summary", "clear", "export"], path: str | None = None
+    ) -> None:
         if getattr(self, "_closed", False) or self._statistics_token is not None:
             return
         token = threading.Event()
@@ -1578,7 +1580,7 @@ class SettingsWindow:
         for button in self._statistics_buttons:
             button.configure(state="disabled")
 
-        def work():
+        def work() -> None:
             try:
                 service = get_usage_stats()
                 if operation == "summary":
@@ -1586,6 +1588,8 @@ class SettingsWindow:
                 elif operation == "clear":
                     result = service.clear().result()
                 else:
+                    if path is None:
+                        raise ValueError("Statistics export requires a file path")
                     rows = service.export_rows().result()
                     result = len(rows)
                     if rows and not token.is_set():

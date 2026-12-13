@@ -4,20 +4,30 @@
 lays out cards from that view. Nothing here reads transcript content.
 """
 
+from __future__ import annotations
+
 import csv
 import math
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import customtkinter as ctk
 
 from .usage_stats import EXPORT_COLUMNS
 
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Mapping, Sequence
+
+    from .usage_stats import Latency, ModelGroup, StageSummary, StatisticsSummary
+
 MUTED_TEXT = ("gray35", "gray70")
 
 
-def write_statistics_csv(path, rows):
+def write_statistics_csv(
+    path: str | Path, rows: Iterable[Mapping[str, object]]
+) -> None:
     """Write the service's flattened, content-free export outside its transaction."""
     with Path(path).open("w", encoding="utf-8", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=EXPORT_COLUMNS)
@@ -147,7 +157,7 @@ _TYPING_WPM = 40
 _MIN_BAR_FRACTION = 0.005
 
 
-def _seconds(value):
+def _seconds(value: float | None) -> str:
     if value is None:
         return "n/a"
     if value < 0.1:
@@ -156,25 +166,25 @@ def _seconds(value):
     return f"{value:.2f} s" if value < 1 else f"{value:.1f} s"
 
 
-def _percent(value):
+def _percent(value: float | None) -> str:
     return "n/a" if value is None else f"{value:.0%}"
 
 
-def _minutes(value):
+def _minutes(value: float) -> str:
     return f"{value:.0f} min" if value < 120 else f"{value / 60:.1f} h"
 
 
-def _split_unit(text):
+def _split_unit(text: str) -> tuple[str, str]:
     """Split "0.82 s" into ("0.82", "s") so the number can be drawn larger."""
     value, _, unit = text.rpartition(" ")
     return (value, unit) if value else (text, "")
 
 
-def _stage_ran(value):
+def _stage_ran(value: StageSummary) -> bool:
     return bool(value.get("success_count") or value.get("failed_count"))
 
 
-def _stage_counts(value):
+def _stage_counts(value: StageSummary) -> str:
     counts = [
         f"{value[key]} {word}"
         for key, word in (
@@ -188,11 +198,11 @@ def _stage_counts(value):
     return " · ".join(counts) or "no attempts"
 
 
-def _words_headline(summary):
+def _words_headline(summary: StatisticsSummary) -> Headline:
     words = summary.get("delivered_words") or 0
     caption = []
-    if summary.get("captured_minutes") is not None:
-        caption.append(f"{_minutes(summary['captured_minutes'])} recorded")
+    if (minutes := summary.get("captured_minutes")) is not None:
+        caption.append(f"{_minutes(minutes)} recorded")
     if words:
         caption.append(
             f"about {_minutes(words / _TYPING_WPM)} to type at {_TYPING_WPM} wpm"
@@ -204,7 +214,7 @@ def _words_headline(summary):
     )
 
 
-def _wait_range(latency):
+def _wait_range(latency: Latency) -> WaitRange | None:
     median, p95 = latency.get("median_seconds"), latency.get("p95_seconds")
     if median is None or p95 is None:
         return None
@@ -213,7 +223,7 @@ def _wait_range(latency):
     return WaitRange(median / scale, p95 / scale, f"p95 {_seconds(p95)}", f"{scale} s")
 
 
-def _outcome_segments(counts):
+def _outcome_segments(counts: Mapping[str, int]) -> tuple[Segment, ...]:
     shown = [
         (kind, label, counts[kind]) for kind, label in _OUTCOMES if counts.get(kind)
     ]
@@ -225,7 +235,9 @@ def _outcome_segments(counts):
     return tuple(segments)
 
 
-def _bars(items, longest_first):
+def _bars(
+    items: Sequence[tuple[str, str, float | None, bool]], longest_first: bool
+) -> tuple[Bar, ...]:
     """Scale (label, detail, seconds, muted) items to the longest; None sorts last."""
     longest = max((item[2] for item in items if item[2] is not None), default=0)
     direction = -1 if longest_first else 1
@@ -244,7 +256,7 @@ def _bars(items, longest_first):
     )
 
 
-def _stage_bars(stages):
+def _stage_bars(stages: Mapping[str, StageSummary]) -> tuple[Bar, ...]:
     # Recording is the user's talking time, shown as a tile instead.
     return _bars(
         [
@@ -267,7 +279,7 @@ def _stage_bars(stages):
     )
 
 
-def _model_bars(groups):
+def _model_bars(groups: Iterable[ModelGroup]) -> tuple[Bar, ...]:
     items = []
     for group in groups:
         label = (
@@ -284,7 +296,7 @@ def _model_bars(groups):
     return _bars(items, longest_first=False)
 
 
-def _issue_rows(summary):
+def _issue_rows(summary: StatisticsSummary) -> tuple[str, tuple[Row, ...], str]:
     issues = sorted(
         (
             (code, count)
@@ -320,7 +332,7 @@ def _issue_rows(summary):
     return title, rows, "\n".join(notes)
 
 
-def build_statistics_view(summary) -> StatisticsView:
+def build_statistics_view(summary: StatisticsSummary) -> StatisticsView:
     """Turn service aggregates into display values, sizes, and labels."""
     notices = []
     if not summary.get("storage_available", True):
@@ -389,7 +401,7 @@ _OUTCOME_COLORS = {
 }
 
 
-def _stat_card(parent, title=""):
+def _stat_card(parent: ctk.CTkFrame, title: str = "") -> ctk.CTkFrame:
     card = ctk.CTkFrame(parent, fg_color=_STAT_CARD, corner_radius=8)
     card.grid_columnconfigure(0, weight=1)
     if title:
@@ -403,7 +415,7 @@ def _stat_card(parent, title=""):
     return card
 
 
-def _headline_card(parent, headline: Headline):
+def _headline_card(parent: ctk.CTkFrame, headline: Headline) -> ctk.CTkFrame:
     card = _stat_card(parent)
     number = ctk.CTkFrame(card, fg_color="transparent")
     number.grid(row=0, column=0, sticky="w", padx=14, pady=(10, 0))
@@ -427,7 +439,7 @@ def _headline_card(parent, headline: Headline):
     return card
 
 
-def _tile_card(parent, value, label):
+def _tile_card(parent: ctk.CTkFrame, value: str, label: str) -> ctk.CTkFrame:
     card = _stat_card(parent)
     ctk.CTkLabel(
         card, text=value, anchor="w", font=ctk.CTkFont(size=24, weight="bold")
@@ -438,7 +450,9 @@ def _tile_card(parent, value, label):
     return card
 
 
-def _wait_card(parent, headline: Headline, wait: WaitRange | None):
+def _wait_card(
+    parent: ctk.CTkFrame, headline: Headline, wait: WaitRange | None
+) -> ctk.CTkFrame:
     """Wait headline with the median dot and p95 marker on a track below it."""
     card = _headline_card(parent, headline)
     if wait is None:
@@ -476,7 +490,7 @@ def _wait_card(parent, headline: Headline, wait: WaitRange | None):
     return card
 
 
-def _outcome_card(parent, segments: tuple[Segment, ...]):
+def _outcome_card(parent: ctk.CTkFrame, segments: tuple[Segment, ...]) -> ctk.CTkFrame:
     card = _stat_card(parent, "How sessions ended")
     strip = ctk.CTkFrame(card, fg_color="transparent", height=22)
     strip.grid(row=1, column=0, sticky="ew", padx=14, pady=(8, 6))
@@ -510,7 +524,9 @@ def _outcome_card(parent, segments: tuple[Segment, ...]):
     return card
 
 
-def _bar_card(parent, title, bars: tuple[Bar, ...], label_width):
+def _bar_card(
+    parent: ctk.CTkFrame, title: str, bars: tuple[Bar, ...], label_width: int
+) -> ctk.CTkFrame:
     card = _stat_card(parent, title)
     rows = ctk.CTkFrame(card, fg_color="transparent")
     rows.grid(row=1, column=0, sticky="ew", padx=14, pady=(6, 12))
@@ -548,7 +564,7 @@ def _bar_card(parent, title, bars: tuple[Bar, ...], label_width):
     return card
 
 
-def _issues_card(parent, view: StatisticsView):
+def _issues_card(parent: ctk.CTkFrame, view: StatisticsView) -> ctk.CTkFrame:
     card = _stat_card(parent, view.issues_title)
     rows = ctk.CTkFrame(card, fg_color="transparent")
     rows.grid(
@@ -579,7 +595,7 @@ def _issues_card(parent, view: StatisticsView):
     return card
 
 
-def render_statistics(body, view: StatisticsView):
+def render_statistics(body: ctk.CTkFrame, view: StatisticsView) -> None:
     """Rebuild the Statistics body from a display-ready view."""
     for child in body.winfo_children():
         child.destroy()
