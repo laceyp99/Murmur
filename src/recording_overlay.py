@@ -6,6 +6,8 @@ Everything here runs on the shared CustomTkinter UI thread owned by
 levels or transcript text and never takes focus. The pill accepts cancellation.
 """
 
+from __future__ import annotations
+
 import contextlib
 import ctypes
 import math
@@ -14,8 +16,12 @@ import time
 import tkinter as tk
 from ctypes import wintypes
 from tkinter import font as tkfont
+from typing import TYPE_CHECKING, Literal
 
 from . import diagnostics
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 HIDDEN = "hidden"
 RECORDING = "recording"
@@ -83,23 +89,29 @@ class RecordingOverlay:
     disables the overlay for the rest of the process after one diagnostic.
     """
 
-    def __init__(self, master, view_factory=None, clock=time.monotonic, on_cancel=None):
+    def __init__(
+        self,
+        master: tk.Misc,
+        view_factory: Callable[[tk.Misc], OverlayWindow] | None = None,
+        clock: Callable[[], float] = time.monotonic,
+        on_cancel: Callable[[int | None], None] | None = None,
+    ) -> None:
         self._master = master
         self._view_factory = view_factory or OverlayWindow
         self._clock = clock
         self._view: OverlayWindow | None = None
         self._failed = False
         self.state = HIDDEN
-        self._session = None
+        self._session: int | None = None
         self._stage = -1
         self._message = ""
         self._started_at = 0.0
-        self._frame_job = None
-        self._hide_job = None
+        self._frame_job: str | None = None
+        self._hide_job: str | None = None
         self._on_cancel = on_cancel
         self._cancelled_at: float | None = None
 
-    def cancel(self):
+    def cancel(self) -> None:
         """Dispatch cancellation for the displayed session only."""
         if self.state in _ANIMATED_STATES and self._on_cancel is not None:
             try:
@@ -107,7 +119,9 @@ class RecordingOverlay:
             except Exception as exc:
                 diagnostics.warning("Overlay cancellation failed.", exception=exc)
 
-    def request(self, state, session=None, message=""):
+    def request(
+        self, state: str, session: int | None = None, message: str = ""
+    ) -> bool:
         """Show ``state`` for ``session`` unless a newer session or stage owns the overlay.
 
         ``HIDDEN`` always applies. Returns whether the request was applied.
@@ -120,7 +134,7 @@ class RecordingOverlay:
             self._fail(exc)
             return False
 
-    def close(self):
+    def close(self) -> None:
         """Hide the overlay and release its window."""
         with contextlib.suppress(Exception):
             self._cancel_jobs()
@@ -130,7 +144,7 @@ class RecordingOverlay:
             with contextlib.suppress(Exception):
                 view.destroy()
 
-    def _apply(self, state, session, message):
+    def _apply(self, state: str, session: int | None, message: str) -> bool:
         if state == HIDDEN:
             self._cancel_jobs()
             self._hide()
@@ -170,8 +184,8 @@ class RecordingOverlay:
         if state in _ANIMATED_STATES:
             self._frame_job = self._master.after(ANIMATION_FRAME_MS, self._on_frame)
         elif state == CANCELLED_DONE:
-            # _cancelled_at is set above before either cancelled state renders.
-            elapsed = self._clock() - self._cancelled_at  # ty: ignore[unsupported-operator]
+            assert self._cancelled_at is not None
+            elapsed = self._clock() - self._cancelled_at
             remaining = max(0, CANCELLED_HIDE_MS - round(elapsed * 1000))
             self._hide_job = self._master.after(remaining, self._on_hide_timeout)
         elif state != CANCELLED:
@@ -181,16 +195,16 @@ class RecordingOverlay:
             self._hide_job = self._master.after(delay, self._on_hide_timeout)
         return True
 
-    def _render(self):
+    def _render(self) -> None:
         assert self._view is not None
         self._view.show(self.state, self._message, self._clock() - self._started_at)
 
-    def _hide(self):
+    def _hide(self) -> None:
         self.state = HIDDEN
         if self._view is not None:
             self._view.hide()
 
-    def _on_frame(self):
+    def _on_frame(self) -> None:
         self._frame_job = None
         if self._failed or self.state not in _ANIMATED_STATES:
             return
@@ -200,7 +214,7 @@ class RecordingOverlay:
         except Exception as exc:
             self._fail(exc)
 
-    def _on_hide_timeout(self):
+    def _on_hide_timeout(self) -> None:
         self._hide_job = None
         if self._failed:
             return
@@ -209,14 +223,14 @@ class RecordingOverlay:
         except Exception as exc:
             self._fail(exc)
 
-    def _cancel_jobs(self):
+    def _cancel_jobs(self) -> None:
         for name in ("_frame_job", "_hide_job"):
             job = getattr(self, name)
             setattr(self, name, None)
             if job is not None:
                 self._master.after_cancel(job)
 
-    def _fail(self, exc):
+    def _fail(self, exc: Exception) -> None:
         if self._failed:
             return
         self._failed = True
@@ -230,7 +244,7 @@ class RecordingOverlay:
 class OverlayWindow:
     """Borderless, topmost, non-activating pill above the primary work area."""
 
-    def __init__(self, master):
+    def __init__(self, master: tk.Misc) -> None:
         self._window = window = tk.Toplevel(master)
         window.withdraw()
         window.overrideredirect(True)
@@ -253,18 +267,18 @@ class OverlayWindow:
         self._geometry: tuple[int, int, int, int] | None = None
         self._visible = False
         self._state = HIDDEN
-        self._cancel_callback = None
+        self._cancel_callback: Callable[[], None] | None = None
         self._hover = False
-        self._tooltip_job = None
-        self._tooltip = None
+        self._tooltip_job: str | None = None
+        self._tooltip: tk.Toplevel | None = None
         self._canvas.bind("<Button-1>", self._on_click)
         self._canvas.bind("<Motion>", self._on_motion)
         self._canvas.bind("<Leave>", self._on_leave)
 
-    def set_cancel_callback(self, callback):
+    def set_cancel_callback(self, callback: Callable[[], None]) -> None:
         self._cancel_callback = callback
 
-    def _in_cancel(self, event):
+    def _in_cancel(self, event: tk.Event[tk.Canvas]) -> bool:
         if self._state not in _ANIMATED_STATES or self._geometry is None:
             return False
         width, height = self._geometry[2:]
@@ -272,12 +286,12 @@ class OverlayWindow:
             2 * self._scale <= event.y <= height - 2 * self._scale
         )
 
-    def _on_click(self, event):
+    def _on_click(self, event: tk.Event[tk.Canvas]) -> Literal["break"]:
         if self._in_cancel(event) and self._cancel_callback:
             self._cancel_callback()
         return "break"
 
-    def _on_motion(self, event):
+    def _on_motion(self, event: tk.Event[tk.Canvas]) -> None:
         hover = self._in_cancel(event)
         if hover != self._hover:
             self._hover = hover
@@ -288,12 +302,12 @@ class OverlayWindow:
             if hover:
                 self._tooltip_job = self._window.after(500, self._show_tooltip)
 
-    def _on_leave(self, event=None):
+    def _on_leave(self, event: tk.Event[tk.Canvas] | None = None) -> None:
         self._hover = False
         self._canvas.itemconfigure("cancel_hover", fill=_PILL_COLOR)
         self._clear_tooltip()
 
-    def _clear_tooltip(self):
+    def _clear_tooltip(self) -> None:
         if self._tooltip_job is not None:
             self._window.after_cancel(self._tooltip_job)
             self._tooltip_job = None
@@ -301,7 +315,7 @@ class OverlayWindow:
             self._tooltip.destroy()
             self._tooltip = None
 
-    def _show_tooltip(self):
+    def _show_tooltip(self) -> None:
         try:
             self._create_tooltip()
         except Exception as exc:
@@ -309,7 +323,7 @@ class OverlayWindow:
                 self._clear_tooltip()
             diagnostics.warning("Overlay tooltip unavailable.", exception=exc)
 
-    def _create_tooltip(self):
+    def _create_tooltip(self) -> None:
         self._tooltip_job = None
         if not self._hover or self._state not in _ANIMATED_STATES:
             return
@@ -346,7 +360,7 @@ class OverlayWindow:
             # Never fall back to Tk deiconify on Windows, which may steal focus.
             self._clear_tooltip()
 
-    def show(self, state, message, elapsed):
+    def show(self, state: str, message: str, elapsed: float) -> None:
         self._state = state
         if state not in _ANIMATED_STATES:
             self._on_leave()
@@ -370,7 +384,7 @@ class OverlayWindow:
             self._show_window()
             self._visible = True
 
-    def hide(self):
+    def hide(self) -> None:
         self._on_leave()
         if not self._visible:
             return
@@ -380,12 +394,12 @@ class OverlayWindow:
         else:
             self._window.withdraw()
 
-    def destroy(self):
+    def destroy(self) -> None:
         self._clear_tooltip()
         self._visible = False
         self._window.destroy()
 
-    def _show_window(self):
+    def _show_window(self) -> None:
         if self._hwnd is None:
             self._window.deiconify()
             return
@@ -401,7 +415,9 @@ class OverlayWindow:
             _SWP_NOMOVE | _SWP_NOSIZE | _SWP_NOACTIVATE | _SWP_SHOWWINDOW,
         )
 
-    def _draw(self, state, message, elapsed, width, height):
+    def _draw(
+        self, state: str, message: str, elapsed: float, width: int, height: int
+    ) -> None:
         canvas, scale = self._canvas, self._scale
         canvas.delete("all")
         _draw_pill(canvas, width, height)
@@ -443,7 +459,7 @@ class OverlayWindow:
             _draw_x(canvas, width - 18 * scale, center_y, scale)
 
 
-def overlay_size(state, text_width, scale):
+def overlay_size(state: str, text_width: int, scale: float) -> tuple[int, int]:
     """Return the pill's physical size; only text states widen it."""
     height = round(_PILL_HEIGHT * scale)
     if state in _ANIMATED_STATES:
@@ -452,7 +468,9 @@ def overlay_size(state, text_width, scale):
     return round(chrome + text_width), height
 
 
-def overlay_position(work_area, size, scale):
+def overlay_position(
+    work_area: tuple[int, int, int, int], size: tuple[int, int], scale: float
+) -> tuple[int, int]:
     """Center the pill horizontally just above the work area's bottom edge."""
     left, _top, right, bottom = work_area
     width, height = size
@@ -461,7 +479,7 @@ def overlay_position(work_area, size, scale):
     return x, y
 
 
-def _primary_work_area(window):
+def _primary_work_area(window: tk.Toplevel) -> tuple[int, int, int, int]:
     """Return the primary display's taskbar-free area in physical pixels."""
     if sys.platform == "win32":
         with contextlib.suppress(AttributeError, OSError):
@@ -473,7 +491,7 @@ def _primary_work_area(window):
     return 0, 0, window.winfo_screenwidth(), window.winfo_screenheight()
 
 
-def _make_passive(window):
+def _make_passive(window: tk.Toplevel) -> int | None:
     """Keep the window non-activating while accepting clicks on opaque pixels."""
     if sys.platform != "win32":
         return None
@@ -516,16 +534,17 @@ def _make_passive(window):
         return None
 
 
-def _draw_pill(canvas, width, height):
-    options = {"fill": _PILL_COLOR, "outline": ""}
+def _draw_pill(canvas: tk.Canvas, width: int, height: int) -> None:
     right = width - 1
     bottom = height - 1
-    canvas.create_oval(0, 0, bottom, bottom, **options)
-    canvas.create_oval(right - bottom, 0, right, bottom, **options)
-    canvas.create_rectangle(height / 2, 0, width - height / 2, height, **options)
+    canvas.create_oval(0, 0, bottom, bottom, fill=_PILL_COLOR, outline="")
+    canvas.create_oval(right - bottom, 0, right, bottom, fill=_PILL_COLOR, outline="")
+    canvas.create_rectangle(
+        height / 2, 0, width - height / 2, height, fill=_PILL_COLOR, outline=""
+    )
 
 
-def _draw_x(canvas, center_x, center_y, scale):
+def _draw_x(canvas: tk.Canvas, center_x: float, center_y: float, scale: float) -> None:
     for direction in (-1, 1):
         canvas.create_line(
             center_x - 4 * scale,
@@ -538,7 +557,9 @@ def _draw_x(canvas, center_x, center_y, scale):
         )
 
 
-def _draw_bars(canvas, center_x, center_y, elapsed, scale):
+def _draw_bars(
+    canvas: tk.Canvas, center_x: float, center_y: float, elapsed: float, scale: float
+) -> None:
     """Three rounded bars with a fixed gentle pulse, not driven by audio."""
     bar_width = 4 * scale
     spacing = 9 * scale
@@ -560,7 +581,9 @@ def _draw_bars(canvas, center_x, center_y, elapsed, scale):
         )
 
 
-def _draw_spinner(canvas, center_x, center_y, elapsed, scale):
+def _draw_spinner(
+    canvas: tk.Canvas, center_x: float, center_y: float, elapsed: float, scale: float
+) -> None:
     radius = 8 * scale
     box = (
         center_x - radius,
@@ -580,14 +603,18 @@ def _draw_spinner(canvas, center_x, center_y, elapsed, scale):
     )
 
 
-def _draw_checkmark(canvas, left, center_y, scale):
+def _draw_checkmark(
+    canvas: tk.Canvas, left: float, center_y: float, scale: float
+) -> None:
     canvas.create_line(
-        left + 1 * scale,
-        center_y,
-        left + 6 * scale,
-        center_y + 5 * scale,
-        left + 15 * scale,
-        center_y - 5 * scale,
+        [
+            left + 1 * scale,
+            center_y,
+            left + 6 * scale,
+            center_y + 5 * scale,
+            left + 15 * scale,
+            center_y - 5 * scale,
+        ],
         width=2.5 * scale,
         capstyle=tk.ROUND,
         joinstyle=tk.ROUND,
@@ -595,7 +622,9 @@ def _draw_checkmark(canvas, left, center_y, scale):
     )
 
 
-def _draw_warning(canvas, left, center_y, scale):
+def _draw_warning(
+    canvas: tk.Canvas, left: float, center_y: float, scale: float
+) -> None:
     canvas.create_polygon(
         left + 8 * scale,
         center_y - 7 * scale,
