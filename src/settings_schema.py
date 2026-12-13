@@ -245,6 +245,24 @@ SETTINGS: tuple[SettingMetadata, ...] = (
         default=DEFAULT_CONFIG["enable_logging"],
         help_text="Stores raw WAV audio and transcript text locally after confirmation.",
     ),
+    SettingMetadata(
+        key="diagnostic_logging",
+        label="Enable diagnostic logging",
+        tab="Data Privacy",
+        control="bool",
+        value_type="bool",
+        default=DEFAULT_CONFIG["diagnostic_logging"],
+        help_text="Save app events locally without audio, dictated text or vocabulary. Turning this off keeps existing logs.",
+    ),
+    SettingMetadata(
+        key="diagnostic_debug",
+        label="Include debug details",
+        tab="Data Privacy",
+        control="bool",
+        value_type="bool",
+        default=DEFAULT_CONFIG["diagnostic_debug"],
+        help_text="Record additional troubleshooting details when diagnostic logging is on.",
+    ),
 )
 
 SETTINGS_BY_KEY = {setting.key: setting for setting in SETTINGS}
@@ -300,7 +318,11 @@ def normalize_value(value: Any, setting: SettingMetadata) -> Any:
         return text if text in setting.choices else setting.default
 
     if setting.value_type == "bool":
-        if setting.key == "enable_statistics":
+        if setting.key in {
+            "enable_statistics",
+            "diagnostic_logging",
+            "diagnostic_debug",
+        }:
             return value is True
         return bool(value)
 

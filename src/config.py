@@ -34,6 +34,8 @@ DEFAULT_CONFIG = {
     "vad_silence_duration_ms": 400,
     "max_recording_duration": 300,
     "enable_logging": False,
+    "diagnostic_logging": False,
+    "diagnostic_debug": False,
     "enable_statistics": True,
     "show_recording_overlay": True,
     "start_with_windows": True,
@@ -54,6 +56,8 @@ DEFAULT_CONFIG = {
 _BOOLEAN_KEYS = {
     "enable_statistics",
     "enable_logging",
+    "diagnostic_logging",
+    "diagnostic_debug",
     "show_recording_overlay",
     "start_with_windows",
     "pause_media_while_recording",
@@ -462,6 +466,14 @@ class Config:
     def enable_logging(self) -> bool:
         """Get the training-data logging setting."""
         return self.get("enable_logging", False) is True
+
+    @property
+    def diagnostic_logging(self) -> bool:
+        return self.get("diagnostic_logging", False) is True
+
+    @property
+    def diagnostic_debug(self) -> bool:
+        return self.get("diagnostic_debug", False) is True
 
     @property
     def enable_statistics(self) -> bool:

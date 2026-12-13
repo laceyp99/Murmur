@@ -17,7 +17,7 @@ from typing import Any
 import customtkinter as ctk
 from PIL import Image
 
-from . import updater
+from . import diagnostics, updater
 from .assets import get_app_icon_path, get_logo_path
 from .autostart import is_autostart_enabled, set_autostart
 from .build_info import get_build_info
@@ -749,6 +749,12 @@ class SettingsWindow:
         self.logging_var = tk.BooleanVar(
             master=self.root, value=self.config.enable_logging
         )
+        self.diagnostic_logging_var = tk.BooleanVar(
+            master=self.root, value=self.config.diagnostic_logging
+        )
+        self.diagnostic_debug_var = tk.BooleanVar(
+            master=self.root, value=self.config.diagnostic_debug
+        )
         self.autostart_var = tk.BooleanVar(
             master=self.root, value=self.config.start_with_windows
         )
@@ -780,6 +786,8 @@ class SettingsWindow:
                 "language": self.lang_var,
                 "show_recording_overlay": self.overlay_var,
                 "enable_logging": self.logging_var,
+                "diagnostic_logging": self.diagnostic_logging_var,
+                "diagnostic_debug": self.diagnostic_debug_var,
                 "enable_statistics": self.statistics_var,
                 "start_with_windows": self.autostart_var,
                 "pause_media_while_recording": self.pause_media_var,
@@ -888,10 +896,30 @@ class SettingsWindow:
         ).grid(row=1, column=0, sticky="ew", padx=16, pady=(10, 6))
         ctk.CTkButton(
             privacy,
-            text="Delete Logged Data",
+            text="Delete Training Data",
             command=self._purge_training_data,
             **_DANGER_BUTTON,
         ).grid(row=2, column=0, sticky="w", padx=16, pady=(4, 10))
+
+        ctk.CTkFrame(privacy, height=1, fg_color=("gray65", "gray35")).grid(
+            row=3, column=0, sticky="ew", padx=16, pady=8
+        )
+        for row, key in enumerate(("diagnostic_logging", "diagnostic_debug"), start=4):
+            setting = SETTINGS_BY_KEY[key]
+            self._add_switch(
+                privacy, row, setting.label, self.setting_vars[key], setting.help_text
+            )
+        actions = ctk.CTkFrame(privacy, fg_color="transparent")
+        actions.grid(row=6, column=0, sticky="w", padx=16, pady=(4, 10))
+        ctk.CTkButton(
+            actions, text="Open Logs Folder", command=self._open_logs_folder
+        ).grid(row=0, column=0, padx=(0, 8))
+        ctk.CTkButton(
+            actions,
+            text="Delete Diagnostic Logs",
+            command=self._delete_diagnostic_logs,
+            **_DANGER_BUTTON,
+        ).grid(row=0, column=1)
 
         self._setup_statistics(tab_contents["Statistics"])
 
@@ -1649,6 +1677,39 @@ class SettingsWindow:
         ):
             self._statistics_request("clear")
 
+    def _open_logs_folder(self) -> None:
+        try:
+            folder = diagnostics.log_directory()
+            folder.mkdir(parents=True, exist_ok=True)
+            os.startfile(folder)
+        except OSError:
+            messagebox.showerror(
+                _APP_DISPLAY_NAME,
+                "Could not open the diagnostic logs folder.",
+                parent=self.root,
+            )
+
+    def _delete_diagnostic_logs(self) -> None:
+        if not messagebox.askyesno(
+            _APP_DISPLAY_NAME,
+            "Permanently delete all diagnostic logs?\n\n"
+            "If diagnostic logging is enabled, new logs will still be created.",
+            parent=self.root,
+        ):
+            return
+        try:
+            diagnostics.delete_logs()
+        except OSError:
+            messagebox.showerror(
+                _APP_DISPLAY_NAME,
+                "Could not delete all diagnostic logs.",
+                parent=self.root,
+            )
+            return
+        messagebox.showinfo(
+            _APP_DISPLAY_NAME, "Diagnostic logs cleared.", parent=self.root
+        )
+
     def _purge_training_data(self):
         summary = self.logger.get_storage_summary()
         if summary.file_count == 0:
@@ -1660,7 +1721,7 @@ class SettingsWindow:
             return
 
         if not messagebox.askyesno(
-            "Delete logged data",
+            "Delete training data",
             (
                 "Delete all stored WAV files and transcription logs from the local "
                 f"training data folder?\n\nFiles: {summary.file_count}\n"
@@ -1675,7 +1736,7 @@ class SettingsWindow:
         except Exception as exc:
             messagebox.showerror(
                 _APP_DISPLAY_NAME,
-                f"Failed to delete logged data: {exc}",
+                f"Failed to delete training data: {exc}",
                 parent=self.root,
             )
             return
@@ -1683,7 +1744,7 @@ class SettingsWindow:
         if removed_files:
             messagebox.showinfo(
                 _APP_DISPLAY_NAME,
-                f"Deleted {removed_files} logged file(s) from {get_training_data_dir()}.",
+                f"Deleted {removed_files} training file(s) from {get_training_data_dir()}.",
                 parent=self.root,
             )
         else:
@@ -1712,6 +1773,10 @@ class SettingsWindow:
         if not self._apply_settings(updated_values):
             return
 
+        diagnostics.configure(
+            enabled=updated_values["diagnostic_logging"],
+            debug=updated_values["diagnostic_debug"],
+        )
         if "enable_statistics" in updated_values:
             try:
                 get_usage_stats().set_enabled(updated_values["enable_statistics"])
@@ -1793,6 +1858,8 @@ class SettingsWindow:
             "language": lang,
             "show_recording_overlay": self.overlay_var.get(),
             "enable_logging": self.logging_var.get(),
+            "diagnostic_logging": self.diagnostic_logging_var.get(),
+            "diagnostic_debug": self.diagnostic_debug_var.get(),
             "start_with_windows": self.autostart_var.get(),
             "pause_media_while_recording": self.pause_media_var.get(),
             "keep_microphone_ready": self.keep_microphone_ready_var.get(),

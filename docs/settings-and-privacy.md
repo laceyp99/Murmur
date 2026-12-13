@@ -37,7 +37,7 @@ flowchart LR
     Autostart -->|success| Write["Atomically write config.json"]
     Write -->|failure| Rollback["Restore previous Windows startup state; report rollback failure"]
     Rollback --> Error
-    Write -->|success| Runtime["Update logger and statistics eligibility"]
+    Write -->|success| Runtime["Apply diagnostic, training data and statistics settings"]
     Runtime --> Restart{"Restart-required values changed?"}
     Restart -->|yes| Notice["Save and show restart notice"]
     Restart -->|no| Close["Save and close"]
@@ -52,7 +52,7 @@ flowchart LR
 | VAD | Aggressiveness, speech padding, silence-to-stop duration | Applied to the VAD workers created for recordings; the UI requests a restart after changes. |
 | Transcription | Whisper model, device, language, maximum recording duration | Used by startup-created recorder/transcriber components; restart after changes. |
 | LLM Cleanup | Enablement, endpoint, model, timeout, preload, connection test | The final pass is optional; endpoint/model/preload changes require restart according to the UI notice. |
-| Data Privacy | Training-data logging and delete action | Logging enablement applies to subsequent finalizations; deletion is immediate after confirmation. |
+| Data Privacy | Diagnostics, training data and separate delete actions | Diagnostic changes apply on save. Training data settings apply to subsequent finalizations. Deletion is immediate after confirmation. |
 | Statistics | Local collection, refresh, CSV export, delete session history | Collection changes apply to the next session. Existing sessions retain their start-time choice. History is shared across worktrees under the same Windows account. |
 
 Numeric controls have both a slider and an editable number field. Values are
@@ -112,8 +112,8 @@ banner keeps it for the next Settings visit during the same app run. **Dismiss**
 clears the notice without saving or changing settings. The banner does not open
 Settings automatically.
 
-Training data logging requires the JSON boolean `true`; strings such
-as `"false"` and numeric values do not enable it.
+Diagnostic logging, debug details and training data logging each require
+the JSON boolean `true`. Strings and numeric values do not enable them.
 An invalid saved `ollama_enabled` value disables Ollama cleanup rather than
 restoring its enabled default, so recovery cannot enable transcript delivery to
 a configured endpoint. Missing values still use the normal default.
@@ -152,6 +152,8 @@ The current default values are:
   "vad_silence_duration_ms": 400,
   "max_recording_duration": 300,
   "enable_logging": false,
+  "diagnostic_logging": false,
+  "diagnostic_debug": false,
   "enable_statistics": true,
   "show_recording_overlay": true,
   "start_with_windows": true,
@@ -193,6 +195,26 @@ At launch, murmur reconciles both enabled and disabled saved choices. A registry
 failure prints a warning and leaves dictation available; the saved choice is
 retried on the next launch or Settings save. Background launches may hide that
 console warning, so use Settings to retry and see registry errors.
+
+## Diagnostic logs
+
+To troubleshoot a background launch, turn on **Enable diagnostic logging**
+under **Data Privacy**, save, and reproduce the problem. Startup diagnostics
+include model preloading and failures to sync Start with Windows. For more
+detail, turn on **Include debug details** before reproducing the problem.
+Both options default to off. Debug details apply to the file only.
+
+Diagnostics use predefined messages and limited fields such as elapsed time
+and error categories. They exclude dictated text, vocabulary contents, audio
+and raw exception messages, even with debug details enabled. Diagnostics and
+training data are independent. Turning on one leaves the other unchanged.
+
+Choose **Open Logs Folder** to find `%APPDATA%\murmur\logs\murmur.log`.
+Murmur keeps the current file and up to four backups of about 1 MB each.
+Older logs expire by size, so they can remain indefinitely on a quiet system.
+To stop collection and remove existing files, turn off diagnostic logging,
+save, then choose **Delete Diagnostic Logs** and confirm. This leaves
+training data and usage statistics intact.
 
 ## Training-data logging
 
@@ -242,7 +264,7 @@ to the current label, so editing the prompt fails until `CLEANUP_VERSION` in
 `user_vocab.json`, so edits to that file do not change it. Older records use an earlier, wider layout
 with timing fields and no cleanup fields.
 
-The **Delete Logged Data** action displays a file count and approximate size,
+The **Delete Training Data** action displays a file count and approximate size,
 asks for confirmation, then removes the logged WAV files and JSONL metadata.
 If a dictation is being saved at that moment, deletion waits for it and
 removes it too.

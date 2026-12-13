@@ -313,6 +313,8 @@ def test_collection_applies_only_after_successful_save(window, monkeypatch, fail
         "lang": "language",
         "overlay": "show_recording_overlay",
         "logging": "enable_logging",
+        "diagnostic_logging": "diagnostic_logging",
+        "diagnostic_debug": "diagnostic_debug",
         "pause_media": "pause_media_while_recording",
         "keep_microphone_ready": "keep_microphone_ready",
         "autostart": "start_with_windows",

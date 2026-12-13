@@ -56,6 +56,17 @@ def test_statistics_defaults_on_without_restart_and_invalid_values_opt_out():
         assert normalize_value(value, setting) is False
 
 
+@pytest.mark.parametrize("key", ["diagnostic_logging", "diagnostic_debug"])
+def test_diagnostics_require_explicit_opt_in(key):
+    setting = SETTINGS_BY_KEY[key]
+    assert setting.default is False
+    assert setting.restart_required is False
+    assert setting.tab == "Data Privacy"
+    assert normalize_value(True, setting) is True
+    for value in (False, None, "true", "false", 1):
+        assert normalize_value(value, setting) is False
+
+
 def test_microphone_preference_normalizes_without_persisting_device_index():
     setting = SETTINGS_BY_KEY["microphone"]
     assert normalize_value(None, setting) is None
