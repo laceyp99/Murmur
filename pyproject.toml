@@ -115,8 +115,6 @@ logger-objects = ["src.diagnostics"]
 "src/diagnostics.py" = ["TID251"]
 "tests/**/*.py" = ["ANN", "T20", "TID251"]
 # Temporary exceptions removed as each module is annotated.
-"src/usage_stats.py" = ["ANN"]
-"src/statistics_view.py" = ["ANN"]
 "src/recording_overlay.py" = ["ANN"]
 "src/tray.py" = ["ANN"]
 "src/settings_gui.py" = ["ANN"]

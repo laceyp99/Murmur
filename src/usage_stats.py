@@ -23,7 +23,7 @@ from contextlib import suppress
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, TypedDict, cast
 
 STAGES = (
     "capture",
@@ -70,6 +70,75 @@ CATEGORIES = {"error", "unavailable", "routing", "skip"}
 SCHEMA_VERSION = 1
 # Pause before retrying a final snapshot when another instance holds the lock.
 _FINAL_WRITE_RETRY_SECONDS = 0.5
+
+
+class Latency(TypedDict):
+    count: int
+    median_seconds: float | None
+    p95_seconds: float | None
+    small_sample: bool
+
+
+class StageSummary(TypedDict):
+    count: int
+    attempts: int
+    success_count: int
+    failed_count: int
+    skipped_count: int
+    off_count: int
+    seconds_count: int
+    mean_seconds: float | None
+    failed_seconds_count: int
+    mean_failed_seconds: float | None
+
+
+class CleanupGroup(StageSummary):
+    model: str | None
+
+
+class ModelGroup(TypedDict):
+    whisper_model: str | None
+    whisper_device: str | None
+    cleanup_enabled: bool | None
+    cleanup_model: str | None
+    sessions: int
+    recording_count: int
+    mean_capture_seconds: float | None
+    inference_work_seconds: float | None
+    latency: Latency
+
+
+class StatisticsSummary(TypedDict):
+    range: str
+    sessions: int
+    counts: dict[str, int]
+    active_sessions: int
+    success_rate: float | None
+    fallback_count: int
+    fallback_denominator: int
+    fallback_rate: float | None
+    normal_routing_counts: dict[str, int]
+    captured_minutes: float | None
+    recording_count: int
+    mean_capture_seconds: float | None
+    delivered_words: int | None
+    delivered_word_sample_count: int
+    latency: Latency
+    stages: dict[str, StageSummary]
+    model_groups: list[ModelGroup]
+    cleanup_groups: list[CleanupGroup]
+    issues: dict[str, int]
+    recovered_failures: int
+    incomplete: bool
+    reconciliation_incomplete: bool
+    storage_available: bool
+    storage_error: str | None
+    enabled: bool | None
+
+
+# Historical SQLite payloads contain nested JSON from several schema versions.
+type _StoredRow = dict[str, Any]
+type ExportRow = dict[str, str | int | float | None]
 
 
 def _utc() -> str:
@@ -157,7 +226,7 @@ def _add(left: float | None, right: float | None) -> float | None:
 class SessionCollector:
     """Accumulate bounded stage/issue totals; terminal ownership is immutable."""
 
-    def __init__(self, service: UsageStatsService, generation: int):
+    def __init__(self, service: UsageStatsService, generation: int) -> None:
         self._service = service
         self._lock = threading.Lock()
         self._snapshot = SessionSnapshot(
@@ -177,10 +246,10 @@ class SessionCollector:
         """Identifier shared with the session's training-data row."""
         return self._snapshot.session_id
 
-    def _publish(self):
+    def _publish(self) -> None:
         self._service._submit(self._snapshot)
 
-    def update(self, **allowed_metadata):
+    def update(self, **allowed_metadata: object) -> None:
         with self._lock:
             if self._snapshot.outcome != "running":
                 return
@@ -190,10 +259,11 @@ class SessionCollector:
             )
             self._publish()
 
-    def stage(self, name, outcome, seconds=None):
+    def stage(self, name: str, outcome: str, seconds: float | None = None) -> None:
         """Count one attempt of a stage; record problems separately with issue()."""
         if name not in STAGES or outcome not in STAGE_OUTCOMES:
             raise ValueError("Invalid statistics stage/outcome")
+        outcome = cast("StageOutcome", outcome)
         if seconds is not None and (
             type(seconds) not in (int, float)
             or not math.isfinite(seconds)
@@ -222,7 +292,7 @@ class SessionCollector:
             self._snapshot = replace(self._snapshot, stages=tuple(stages.values()))
             self._publish()
 
-    def _issue(self, stage, code, category, recovered):
+    def _issue(self, stage: str, code: str, category: str, recovered: bool) -> None:
         if (
             stage not in ISSUE_STAGES
             or category not in CATEGORIES
@@ -238,14 +308,22 @@ class SessionCollector:
         issues[key] = IssueSnapshot(*key, count=old.count + 1 if old else 1)
         self._snapshot = replace(self._snapshot, issues=tuple(issues.values()))
 
-    def issue(self, stage, code, category="error", recovered=False):
+    def issue(
+        self, stage: str, code: str, category: str = "error", recovered: bool = False
+    ) -> None:
         with self._lock:
             if self._snapshot.outcome != "running":
                 return
             self._issue(stage, code, category, recovered)
             self._publish()
 
-    def issue_once(self, stage, code, category="error", covered_by=()):
+    def issue_once(
+        self,
+        stage: str,
+        code: str,
+        category: str = "error",
+        covered_by: tuple[str, ...] = (),
+    ) -> None:
         """Record a terminal issue unless an observer already counted the cause.
 
         covered_by lists other codes that already explain the same failure.
@@ -260,7 +338,7 @@ class SessionCollector:
             self._issue(stage, code, category, False)
             self._publish()
 
-    def finish(self, outcome, **allowed_metadata):
+    def finish(self, outcome: SessionOutcome, **allowed_metadata: object) -> None:
         if outcome not in TERMINAL_OUTCOMES:
             raise ValueError("Invalid terminal outcome")
         with self._lock:
@@ -291,7 +369,7 @@ class SessionCollector:
 class _RunLock:
     """Hold a one-byte OS file lock; probe errors never establish owner death."""
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path) -> None:
         self.handle = path.open("a+b")
         try:
             self.handle.seek(0, 2)
@@ -311,7 +389,7 @@ class _RunLock:
             self.handle.close()
             raise
 
-    def close(self):
+    def close(self) -> None:
         self.handle.close()
 
 
@@ -339,16 +417,17 @@ class UsageStatsService:
     """One worker/connection, with bounded nonblocking admission.
 
     Production callers use get_usage_stats(); explicit instances support isolated
-    tests and independent-instance deletion/reconciliation tests. summary keys:
-    counts, success_rate, fallback_count/denominator/rate, captured_minutes,
-    recording_count/mean_capture_seconds, delivered_words, latency (count,
-    median_seconds, p95_seconds, small_sample), stages, model_groups,
-    cleanup_groups, issues, recovered_failures, active_sessions, incomplete,
-    reconciliation_incomplete, storage_available, storage_error, enabled, range.
-    Rates are fractions; empty numeric samples and zero denominators are None.
+    tests and independent-instance deletion/reconciliation tests.
+    StatisticsSummary uses fractional rates and None for empty numeric samples
+    and zero denominators.
     """
 
-    def __init__(self, path=None, enabled=None, provenance=None):
+    def __init__(
+        self,
+        path: str | Path | None = None,
+        enabled: bool | None = None,
+        provenance: dict[str, str | bool | None] | None = None,
+    ) -> None:
         from .config import get_statistics_db_path
 
         if enabled is not None and type(enabled) is not bool:
@@ -357,11 +436,11 @@ class UsageStatsService:
         self.run_id = str(uuid.uuid4())
         self._enabled = enabled
         self._provenance = dict(provenance) if provenance is not None else None
-        self._generation = None
+        self._generation: int | None = None
         self._incomplete = False
         self._reconciliation_incomplete = False
-        self._storage_error = None
-        self._run_lock: Any = None
+        self._storage_error: str | None = None
+        self._run_lock: _RunLock | None = None
         self._lock_dir = self.path.parent / (self.path.name + ".runs")
         self._closed = False
         self._state_lock = threading.Lock()
@@ -369,14 +448,14 @@ class UsageStatsService:
         self._snapshot_slots = threading.BoundedSemaphore(128)
         self._control_slots = threading.BoundedSemaphore(8)
         self._pending = set()
-        self._latest = {}
+        self._latest: dict[str, SessionSnapshot] = {}
         self._admission_lock = threading.Lock()
         self._thread = threading.Thread(
             target=self._work, name="usage-statistics", daemon=True
         )
         self._thread.start()
 
-    def set_enabled(self, enabled: bool):
+    def set_enabled(self, enabled: bool) -> None:
         if type(enabled) is not bool:
             raise ValueError("enabled must be bool")
         with self._state_lock:
@@ -400,7 +479,7 @@ class UsageStatsService:
         collector._publish()
         return collector
 
-    def _submit(self, snapshot):
+    def _submit(self, snapshot: SessionSnapshot) -> None:
         """Queue at most one write per session; it always carries the newest state."""
         with self._state_lock:
             if self._closed:
@@ -415,7 +494,10 @@ class UsageStatsService:
             self._latest[snapshot.session_id] = snapshot
             self._queue.put(("snapshot", snapshot.session_id, None))
 
-    def _request(self, kind):
+    def _request(
+        self, kind: Literal["retry", "summary", "export", "clear"]
+    ) -> Future[Any]:
+        # The queue carries different results. Public methods specify each result type.
         future = Future()
         # Admission is called under the state lock only from start_session.
         with self._admission_lock:
@@ -432,11 +514,11 @@ class UsageStatsService:
             self._queue.put((kind, None, future))
         return future
 
-    def summary(self) -> Future[dict]:
+    def summary(self) -> Future[StatisticsSummary]:
         """Read aggregates after prior submissions; storage failure fails the Future."""
         return self._request("summary")
 
-    def export_rows(self) -> Future[list[dict]]:
+    def export_rows(self) -> Future[list[ExportRow]]:
         """CSV-ready dictionaries in EXPORT_COLUMNS order, with sorted JSON issues.
 
         Unknown values remain None. Values are raw; the CSV writer escapes
@@ -444,10 +526,10 @@ class UsageStatsService:
         """
         return self._request("export")
 
-    def clear(self) -> Future:
+    def clear(self) -> Future[None]:
         return self._request("clear")
 
-    def close(self, timeout=1.0):
+    def close(self, timeout: float = 1.0) -> bool:
         if not math.isfinite(timeout) or timeout < 0:
             raise ValueError("close requires a finite nonnegative timeout")
         with self._state_lock:
@@ -460,7 +542,7 @@ class UsageStatsService:
         self._thread.join(min(timeout, threading.TIMEOUT_MAX))
         return not self._thread.is_alive()
 
-    def _open(self):
+    def _open(self) -> sqlite3.Connection:
         """Open storage and reconcile crashed runs; this run registers on first write."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         lock_dir = self._lock_dir
@@ -523,7 +605,7 @@ class UsageStatsService:
                 connection.close()
             raise
 
-    def _register_run(self, connection):
+    def _register_run(self, connection: sqlite3.Connection) -> None:
         """Lock and record this run before its first session row is committed."""
         if self._run_lock is None:
             self._run_lock = _RunLock(self._lock_dir / (self.run_id + ".lock"))
@@ -539,7 +621,7 @@ class UsageStatsService:
             ),
         )
 
-    def _prune_locks(self, connection, lock_dir):
+    def _prune_locks(self, connection: sqlite3.Connection, lock_dir: Path) -> None:
         """Delete exited runs' lock files once no unfinished session needs them."""
         # Leftover lock files are harmless; a later launch retries.
         with suppress(Exception):
@@ -557,9 +639,10 @@ class UsageStatsService:
                     with suppress(OSError):
                         path.unlink()
 
-    def _release_lock(self, connection):
+    def _release_lock(self, connection: sqlite3.Connection) -> None:
         """Close this run's lock, deleting it unless a session still needs it."""
         run_lock = self._run_lock
+        assert run_lock is not None
         try:
             unfinished = connection.execute(
                 "SELECT 1 FROM sessions WHERE run_id=? AND outcome='running'",
@@ -573,7 +656,7 @@ class UsageStatsService:
             with suppress(OSError):
                 path.unlink()
 
-    def _work(self):
+    def _work(self) -> None:
         connection = None
         try:
             self._ensure_enabled()
@@ -590,12 +673,12 @@ class UsageStatsService:
                     break
                 connection = self._serve(connection, kind, session_id, future)
         finally:
-            if self._run_lock is not None:
+            if self._run_lock is not None and connection is not None:
                 self._release_lock(connection)
             if connection is not None:
                 connection.close()
 
-    def _ensure_enabled(self):
+    def _ensure_enabled(self) -> None:
         """Read the statistics opt-in on the worker so startup never waits on it."""
         if self._enabled is not None:
             return
@@ -609,7 +692,13 @@ class UsageStatsService:
             if self._enabled is None:
                 self._enabled = enabled
 
-    def _serve(self, connection, kind, session_id, future):
+    def _serve(
+        self,
+        connection: sqlite3.Connection | None,
+        kind: str,
+        session_id: str | None,
+        future: Future[Any] | None,
+    ) -> sqlite3.Connection | None:
         """Answer one queued request and return the connection, opened if needed.
 
         The slot is released even when storage fails, so a broken database
@@ -618,6 +707,7 @@ class UsageStatsService:
         snapshot = None
         if kind == "snapshot":
             with self._state_lock:
+                assert session_id is not None
                 snapshot = self._latest.pop(session_id)
         result = failure = None
         if future is not None:
@@ -647,9 +737,15 @@ class UsageStatsService:
                 future.set_result(result)
         return connection
 
-    def _apply(self, connection, kind, snapshot):
+    def _apply(
+        self,
+        connection: sqlite3.Connection,
+        kind: str,
+        snapshot: SessionSnapshot | None,
+    ) -> tuple[list[_StoredRow], int]:
         """Run one request against the database and return any rows it read."""
         if kind == "snapshot":
+            assert snapshot is not None
             self._write_final_with_retry(connection, snapshot)
         elif kind == "clear":
             self._clear(connection)
@@ -657,7 +753,7 @@ class UsageStatsService:
             return self._read_rows(connection)
         return [], 0
 
-    def _clear(self, connection):
+    def _clear(self, connection: sqlite3.Connection) -> None:
         with connection:
             connection.execute("BEGIN IMMEDIATE")
             connection.execute(
@@ -671,7 +767,9 @@ class UsageStatsService:
         self._generation = generation
         self._incomplete = False
 
-    def _read_rows(self, connection):
+    def _read_rows(
+        self, connection: sqlite3.Connection
+    ) -> tuple[list[_StoredRow], int]:
         """Read every session row and the gap flag in one consistent snapshot."""
         with connection:
             connection.execute("BEGIN")
@@ -679,7 +777,7 @@ class UsageStatsService:
             gap = connection.execute("SELECT incomplete FROM metadata").fetchone()[0]
         return rows, gap
 
-    def _release_slot(self, kind):
+    def _release_slot(self, kind: str) -> None:
         if kind == "snapshot":
             self._snapshot_slots.release()
         else:
@@ -687,7 +785,9 @@ class UsageStatsService:
                 self._pending.discard(kind)
                 self._control_slots.release()
 
-    def _write_final_with_retry(self, connection, snapshot):
+    def _write_final_with_retry(
+        self, connection: sqlite3.Connection, snapshot: SessionSnapshot
+    ) -> None:
         """Retry a final snapshot once if the shared database is briefly locked.
 
         A lost final write would leave the session running, and a later launch
@@ -705,7 +805,7 @@ class UsageStatsService:
             time.sleep(_FINAL_WRITE_RETRY_SECONDS)
             self._write(connection, snapshot)
 
-    def _write(self, connection, snapshot):
+    def _write(self, connection: sqlite3.Connection, snapshot: SessionSnapshot) -> None:
         if self._provenance is None:
             # Git probes can take seconds; resolve before taking the write lock.
             try:
@@ -767,7 +867,7 @@ class UsageStatsService:
             if self._incomplete:
                 connection.execute("UPDATE metadata SET incomplete=1")
 
-    def _rows(self, connection):
+    def _rows(self, connection: sqlite3.Connection) -> list[_StoredRow]:
         rows = []
         for session_id, payload, version, commit, dirty in connection.execute(
             "SELECT s.session_id,s.payload,r.app_version,r.git_commit,r.git_dirty FROM sessions s JOIN runs r ON s.run_id=r.run_id ORDER BY s.session_id"
@@ -800,7 +900,7 @@ class UsageStatsService:
         rows.sort(key=lambda row: (row["started_at"], row["session_id"]))
         return rows
 
-    def _summary(self, rows, gap):
+    def _summary(self, rows: list[_StoredRow], gap: int) -> StatisticsSummary:
         counts = dict.fromkeys(("running", *sorted(TERMINAL_OUTCOMES)), 0)
         for row in rows:
             counts[row["outcome"]] += 1
@@ -826,14 +926,11 @@ class UsageStatsService:
         groups = {}
         cleanups = {}
         for row in rows:
-            key = tuple(
-                row[k]
-                for k in (
-                    "whisper_model",
-                    "whisper_device",
-                    "cleanup_enabled",
-                    "cleanup_model",
-                )
+            key = (
+                row["whisper_model"],
+                row["whisper_device"],
+                row["cleanup_enabled"],
+                row["cleanup_model"],
             )
             groups.setdefault(key, []).append(row)
             cleanups.setdefault(row["cleanup_model"], []).append(row)
@@ -860,17 +957,11 @@ class UsageStatsService:
             "latency": _latency(rows),
             "stages": _stage_summary(rows),
             "model_groups": [
-                dict(
-                    zip(
-                        (
-                            "whisper_model",
-                            "whisper_device",
-                            "cleanup_enabled",
-                            "cleanup_model",
-                        ),
-                        key,
-                        strict=True,
-                    ),
+                ModelGroup(
+                    whisper_model=model,
+                    whisper_device=device,
+                    cleanup_enabled=enabled,
+                    cleanup_model=cleanup,
                     sessions=len(group),
                     recording_count=sum(
                         r["capture_seconds"] is not None for r in group
@@ -900,10 +991,10 @@ class UsageStatsService:
                     ),
                     latency=_latency(group),
                 )
-                for key, group in groups.items()
+                for (model, device, enabled, cleanup), group in groups.items()
             ],
             "cleanup_groups": [
-                dict(model=model, **_stage_summary(group)["ollama_cleanup"])
+                CleanupGroup(model=model, **_stage_summary(group)["ollama_cleanup"])
                 for model, group in cleanups.items()
             ],
             "issues": dict(sorted(issues.items())),
@@ -921,15 +1012,15 @@ class UsageStatsService:
         }
 
 
-def _ratio(numerator, denominator):
+def _ratio(numerator: float, denominator: float) -> float | None:
     return numerator / denominator if denominator else None
 
 
-def _mean(values):
+def _mean(values: list[float]) -> float | None:
     return statistics.mean(values) if values else None
 
 
-def _latency(rows):
+def _latency(rows: list[_StoredRow]) -> Latency:
     values = sorted(
         r["stop_to_clipboard_seconds"]
         for r in rows
@@ -943,8 +1034,8 @@ def _latency(rows):
     }
 
 
-def _stage_summary(rows):
-    result = {}
+def _stage_summary(rows: list[_StoredRow]) -> dict[str, StageSummary]:
+    result: dict[str, StageSummary] = {}
     for name in STAGES:
         stages = [r["stages"][name] for r in rows if name in r["stages"]]
         success = [
@@ -990,7 +1081,7 @@ EXPORT_COLUMNS = (
 )
 
 
-def _export_row(row):
+def _export_row(row: _StoredRow) -> ExportRow:
     """Stable CSV-ready values. Issues use sorted JSON objects with counted codes.
 
     None is retained for csv.writer to render as an empty cell. Values are raw;
