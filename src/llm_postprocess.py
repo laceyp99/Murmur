@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from math import ceil
 from typing import Any, Literal
 
+from . import diagnostics
 from .observations import emit_observation, failure_category
 
 try:
@@ -311,8 +312,8 @@ class OllamaClient:
     def warm(self, keep_alive: str = "10m") -> bool:
         """Load an already-installed model into memory without downloading it."""
         if not self._has_model(self._warmup_client):
-            print(
-                f"Warning: Ollama model '{self.model_name}' is not installed locally; skipping warmup."
+            diagnostics.warning(
+                "Ollama model is not installed locally. Skipping warmup."
             )
             return False
 
@@ -417,6 +418,7 @@ def check_ollama_connection(
             message=f"Ollama is reachable, but model '{model_name.strip()}' is not installed.",
         )
     except Exception as exc:
+        diagnostics.warning("Ollama connection check failed.", exception=exc)
         return OllamaConnectionCheck(
             ok=False,
             message=f"Could not reach Ollama: {exc}",
@@ -474,7 +476,7 @@ class LLMPostProcessor:
         )
         if not self._fits_context(messages, max_tokens):
             observe("skipped", "cleanup_context_skip", "skip")
-            print(
+            diagnostics.info(
                 "Ollama cleanup skipped because the estimated request exceeded the context budget."
             )
             return CleanupResult(cleaned_input, "skipped")
@@ -482,9 +484,9 @@ class LLMPostProcessor:
         retry_in = self._unreachable_until - time.monotonic()
         if retry_in > 0:
             observe("failed", "cleanup_unreachable_skip", "error")
-            print(
-                "Ollama was unreachable moments ago; skipping cleanup "
-                f"(retrying in {ceil(retry_in)}s)."
+            diagnostics.warning(
+                "Ollama was recently unreachable. Skipping cleanup until retry.",
+                duration_s=retry_in,
             )
             return CleanupResult(cleaned_input, "failed")
 
@@ -501,9 +503,10 @@ class LLMPostProcessor:
                     time.monotonic() + OLLAMA_UNREACHABLE_RETRY_SECONDS
                 )
                 observe("failed", "cleanup_unreachable", "error")
-                print(
-                    "Could not reach Ollama; using original transcript and skipping "
-                    f"cleanup for {OLLAMA_UNREACHABLE_RETRY_SECONDS:g}s."
+                diagnostics.warning(
+                    "Could not reach Ollama. Using original transcript and pausing cleanup.",
+                    duration_s=OLLAMA_UNREACHABLE_RETRY_SECONDS,
+                    exception=exc,
                 )
                 return CleanupResult(cleaned_input, "failed")
             category = failure_category(exc)
@@ -514,14 +517,17 @@ class LLMPostProcessor:
                 else "cleanup_request_failed",
                 "error",
             )
-            print("Ollama post-processing failed; using original transcript.")
+            diagnostics.warning(
+                "Ollama post-processing failed; using original transcript.",
+                exception=exc,
+            )
             return CleanupResult(cleaned_input, "failed")
 
         elapsed = time.time() - start_time
         normalized_result = self._normalize_output(result)
         if self._is_acceptable_output(normalized_result, cleaned_input):
             observe("success", "cleanup_applied", "success")
-            print(f"LLM post-processing completed in {elapsed:.2f}s")
+            diagnostics.info("LLM post-processing completed.", elapsed_s=elapsed)
             return CleanupResult(
                 strip_invented_greeting(
                     cleaned_input, normalized_result, self.speaker_names
@@ -530,8 +536,8 @@ class LLMPostProcessor:
             )
 
         observe("failed", "cleanup_output_rejected", "error")
-        print(
-            "Warning: Ollama post-processing returned invalid output; using original transcript."
+        diagnostics.warning(
+            "Ollama post-processing returned invalid output; using original transcript."
         )
         return CleanupResult(cleaned_input, "failed")
 

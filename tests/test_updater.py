@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from src import updater
+from src import diagnostics, updater
 
 REPO_URL = "https://github.com/laceyp99/murmur"
 
@@ -38,11 +38,12 @@ class FakeManager:
 
 
 class InlineThread:
-    def __init__(self, target, **kwargs):
+    def __init__(self, target, args=(), **kwargs):
+        self.args = args
         self.target = target
 
     def start(self):
-        self.target()
+        self.target(*self.args)
 
 
 @pytest.fixture
@@ -69,7 +70,7 @@ def test_updater_imports_nothing_that_could_reach_user_data():
             assert node.level == 0, "updater must not import other murmur modules"
             imported.add(node.module)
 
-    assert imported == {"enum", "threading", "collections.abc", "velopack"}
+    assert imported == {"enum", "threading", "typing", "collections.abc", "velopack"}
 
 
 def test_updater_never_adds_tokens_or_headers():
@@ -121,11 +122,15 @@ def test_network_failure_is_treated_as_no_update(velopack_install, capsys):
     velopack_install.release = SimpleNamespace()
     velopack_install.download_error = OSError("offline")
 
-    assert updater.start_check()
+    assert updater.start_check(
+        lambda message, exc: diagnostics.warning(message, exception=exc)
+    )
 
     assert updater.get_state() is updater.UpdateState.FAILED
     assert updater.pending_update() is None
-    assert "offline" not in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "Update check failed. exception=OSError" in output
+    assert "offline" not in output
     assert updater.start_check()
 
 

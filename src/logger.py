@@ -13,6 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import diagnostics
 from .audio import AudioData
 from .config import get_config, get_training_data_dir
 from .llm_postprocess import CLEANUP_VERSION, CleanupStatus
@@ -125,11 +126,11 @@ class DataLogger:
                 with self.metadata_file.open("a", encoding="utf-8") as f:
                     f.write(json.dumps(asdict(log_entry), ensure_ascii=False) + "\n")
 
-                print(f"Logged to {audio_filename}")
+                diagnostics.debug("Training data saved.")
                 return log_entry
 
             except Exception as e:
-                print(f"Warning: Failed to log data: {e}")
+                diagnostics.warning("Failed to save training data.", exception=e)
                 return None
 
     def _save_wav(self, path: Path, audio_data: AudioData) -> None:

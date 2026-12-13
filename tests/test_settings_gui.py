@@ -64,7 +64,7 @@ def test_overlay_background_cancel_failure_omits_exception_contents(capsys):
         raise ValueError("private transcript")
 
     settings_module._run_overlay_cancel(fail, 7)
-    error = capsys.readouterr().err
+    error = capsys.readouterr().out
     assert "ValueError" in error
     assert "private transcript" not in error
 
@@ -551,7 +551,9 @@ def test_settings_ui_startup_failure_resets_thread_and_reports_error(
     assert settings_module._settings_thread is None
     assert requests.empty()
     assert failures == [True]
-    assert "Failed to open settings: Tk unavailable" in capsys.readouterr().err
+    output = capsys.readouterr().out
+    assert "Failed to open settings. exception=RuntimeError" in output
+    assert "Tk unavailable" not in output
 
 
 def test_next_settings_click_discards_stale_requests_and_queues_one(monkeypatch):
@@ -651,9 +653,9 @@ def test_overlay_only_startup_failure_is_quiet_and_disables_overlay(
     assert failures == []
     assert settings_module._overlay_unavailable is True
     assert requests.empty()
-    err = capsys.readouterr().err
-    assert "Recording overlay unavailable (RuntimeError)." in err
-    assert "Failed to open settings" not in err
+    output = capsys.readouterr().out
+    assert "Recording overlay unavailable. exception=RuntimeError" in output
+    assert "Failed to open settings" not in output
 
     started = []
     monkeypatch.setattr(
@@ -694,7 +696,10 @@ def test_overlay_startup_failure_before_request_is_quiet(monkeypatch, capsys):
 
     assert failures == []
     assert settings_module._overlay_unavailable is True
-    assert "Recording overlay unavailable (RuntimeError)." in capsys.readouterr().err
+    assert (
+        "Recording overlay unavailable. exception=RuntimeError"
+        in capsys.readouterr().out
+    )
 
 
 def test_ui_requests_route_to_settings_and_overlay():

@@ -148,7 +148,7 @@ stateDiagram-v2
   or blocking UI work from the callback.
 - Preserve the full recording buffer even when live workers fail.
 - Keep live transcription serial unless the Whisper/model ownership changes.
-- Keep callback logs content-safe. Current logs print IDs, durations, and text
-  lengths rather than dictated text.
+- Keep callback diagnostics content-safe. Debug records include segment IDs
+  and timings. Never pass transcript text or raw exception messages.
 - If changing segment IDs or accumulation, verify that final text still follows
   the spoken order.

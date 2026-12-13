@@ -707,7 +707,7 @@ def test_finalize_text_falls_back_when_llm_post_processor_fails():
     assert fake_processor.calls == ["Multiple spaces."]
 
 
-def test_warm_llm_post_processor_returns_false_on_warm_failure():
+def test_warm_llm_post_processor_returns_false_on_warm_failure(capsys):
     config = FakeConfig()
     config.ollama_enabled = True
     fake_processor = FakeLLMPostProcessor(error=RuntimeError("offline"))
@@ -719,6 +719,9 @@ def test_warm_llm_post_processor_returns_false_on_warm_failure():
     )
 
     assert transcriber.warm_llm_post_processor() is False
+    output = capsys.readouterr().out
+    assert "Ollama model warmup failed" in output
+    assert "offline" not in output
 
 
 def test_warm_llm_post_processor_returns_true_when_enabled_and_available():

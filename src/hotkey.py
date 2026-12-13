@@ -11,6 +11,7 @@ from enum import Enum
 
 import keyboard
 
+from . import diagnostics
 from .config import ConfigError, get_config
 
 
@@ -144,7 +145,6 @@ class HotkeyManager:
         self._on_stop: Callable[[RecordingRequest, bool], None] | None = None
         self._on_state_change: Callable[[HotkeyState], None] | None = None
         self._hotkey_registered: bool = False
-        self._last_registration_error: str | None = None
         self._removers: list[Callable[[], None]] = []
         self._guard: _ChordGuard | None = None
         self._lock = threading.Lock()
@@ -207,28 +207,23 @@ class HotkeyManager:
                 )
             )
             self._hotkey_registered = True
-            self._last_registration_error = None
-            print(f"Hotkey '{self.config.hotkey}' registered successfully.")
+            diagnostics.info("Hotkey registered successfully.")
             return True
         except Exception as e:
             self.unregister()
-            self._last_registration_error = str(e)
-            print(f"Failed to register hotkey: {e}")
+            diagnostics.warning("Failed to register hotkey.", exception=e)
             return False
 
     def unregister(self) -> None:
         """Unregister the global hotkey."""
         for remove in reversed(self._removers):
-            with contextlib.suppress(Exception):
+            try:
                 remove()
+            except Exception as exc:
+                diagnostics.warning("Failed to remove hotkey hook.", exception=exc)
         self._removers.clear()
         self._guard = None
         self._hotkey_registered = False
-        self._last_registration_error = None
-
-    def get_last_registration_error(self) -> str | None:
-        """Return the last registration failure message, if any."""
-        return self._last_registration_error
 
     def _on_hotkey_pressed(self) -> bool:
         """Handle hotkey press event."""
@@ -337,7 +332,7 @@ class HotkeyManager:
         try:
             self.config.set("hotkey", normalized_hotkey)
         except ConfigError as exc:
-            print(f"Failed to update hotkey: {exc}")
+            diagnostics.warning("Failed to update hotkey.", exception=exc)
             return False
 
         # Re-register with new hotkey
@@ -351,6 +346,6 @@ def wait_for_exit() -> None:
     This is useful for keeping the main thread alive while
     hotkeys are being processed in the background.
     """
-    print("\nmurmur is running. Press Escape or Ctrl+C to exit.\n")
+    diagnostics.info("murmur is running. Press Escape or Ctrl+C to exit.")
     with contextlib.suppress(KeyboardInterrupt):
         keyboard.wait("escape")

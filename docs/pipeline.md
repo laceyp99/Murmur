@@ -74,7 +74,9 @@ flowchart LR
     OfflineCleanup --> ClaimDelivery
     ClaimDelivery -->|yes| Clipboard["Copy final text to clipboard"]
     ClaimDelivery -->|no| Discard
-    Clipboard --> Notify["Notify user, print metrics, optionally log"]
+    Clipboard --> Notify["Report result and timing"]
+    Notify --> Diagnostics["Console and optional rotating diagnostics"]
+    Clipboard --> Training["Optional training data after copy attempt"]
     Clipboard --> OverlayResult["Optional overlay: copied or short error"]
     AppStart -.-> Stats["Content free session statistics"]
     Clipboard -.-> Stats
@@ -280,13 +282,13 @@ The overlay is drawn on the same persistent CustomTkinter UI thread as the
 settings window, and `MurmurApp` only queues requests to it. Any overlay failure
 is contained there and logged once without content, so capture, fallback,
 cleanup, and clipboard output continue unchanged. Optional media pause/resume
-warnings stay in the console rather than the overlay. If the UI thread itself
+warnings go to diagnostics and stay off the overlay. If the UI thread itself
 cannot start, the tray menu status reads `Settings unavailable`.
 
 A successful copy shows a green check. When the copy has a caveat, the pill names
 the most important one: a microphone that disconnected mid-recording, then the
 recording-length limit, then input overflow, then a failed or unavailable Ollama
-cleanup. With the overlay disabled, only content-safe console warnings remain.
+cleanup. With the overlay disabled, warnings still reach the console and any enabled diagnostic file.
 Failure and cancellation feedback takes precedence over these copied caveats.
 
 ### Cancellation

@@ -19,6 +19,9 @@ _lock = threading.RLock()
 
 class _Fields(TypedDict, total=False):
     count: int
+    entry_index: int
+    avg_latency_s: float | None
+    max_latency_s: float | None
     segment_id: int
     attempts: int
     duration_s: float
@@ -33,10 +36,10 @@ def _safe_value(key: str, value: object) -> str | None:
     # Never stringify unknown objects, including exception messages and subclasses.
     if type(value) is int and not 0 <= value <= sys.maxsize:
         return None
-    if key in ("count", "segment_id", "attempts") and type(value) is int:
+    if key in ("count", "entry_index", "segment_id", "attempts") and type(value) is int:
         return str(value)
     if (
-        key in ("duration_s", "elapsed_s")
+        key in ("duration_s", "elapsed_s", "avg_latency_s", "max_latency_s")
         and (type(value) is int or type(value) is float)
         and math.isfinite(value)
     ):

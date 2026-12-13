@@ -228,10 +228,10 @@ def test_window_creation_failure_logs_once_and_disables_overlay(capsys):
     assert overlay.request(PROCESSING, session=1) is False
 
     assert len(attempts) == 1
-    err = capsys.readouterr().err
-    assert err.count("Recording overlay disabled after a UI error") == 1
-    assert "RuntimeError" in err
-    assert "secret text" not in err
+    output = capsys.readouterr().out
+    assert output.count("Recording overlay disabled after a UI error") == 1
+    assert "RuntimeError" in output
+    assert "secret text" not in output
 
 
 def test_failed_passive_style_destroys_window_instead_of_showing_it(monkeypatch):
@@ -291,7 +291,7 @@ def test_animation_failure_disables_and_destroys_window(capsys):
     assert views[0].destroyed is True
     assert master.jobs == {}
     assert overlay.request(PROCESSING, session=1) is False
-    assert capsys.readouterr().err.count("Recording overlay disabled") == 1
+    assert capsys.readouterr().out.count("Recording overlay disabled") == 1
 
 
 def test_close_cancels_timers_and_destroys_window():
@@ -385,7 +385,7 @@ def test_cancel_callback_failure_does_not_disable_ui_or_print_private_text(capsy
     overlay.request(RECORDING, 1)
     overlay.cancel()
     assert overlay.request(PROCESSING, 1)
-    error = capsys.readouterr().err
+    error = capsys.readouterr().out
     assert "ValueError" in error
     assert "private transcript" not in error
 

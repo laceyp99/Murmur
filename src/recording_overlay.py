@@ -16,6 +16,8 @@ from ctypes import wintypes
 from tkinter import font as tkfont
 from typing import Any
 
+from . import diagnostics
+
 HIDDEN = "hidden"
 RECORDING = "recording"
 PROCESSING = "processing"
@@ -104,10 +106,7 @@ class RecordingOverlay:
             try:
                 self._on_cancel(self._session)
             except Exception as exc:
-                print(
-                    f"Overlay cancellation failed ({type(exc).__name__}).",
-                    file=sys.stderr,
-                )
+                diagnostics.warning("Overlay cancellation failed.", exception=exc)
 
     def request(self, state, session=None, message=""):
         """Show ``state`` for ``session`` unless a newer session or stage owns the overlay.
@@ -222,9 +221,8 @@ class RecordingOverlay:
             return
         self._failed = True
         # Exception text could echo UI internals; the type is enough to diagnose.
-        print(
-            f"Recording overlay disabled after a UI error ({type(exc).__name__}).",
-            file=sys.stderr,
+        diagnostics.warning(
+            "Recording overlay disabled after a UI error.", exception=exc
         )
         self.close()
 
@@ -309,9 +307,7 @@ class OverlayWindow:
         except Exception as exc:
             with contextlib.suppress(Exception):
                 self._clear_tooltip()
-            print(
-                f"Overlay tooltip unavailable ({type(exc).__name__}).", file=sys.stderr
-            )
+            diagnostics.warning("Overlay tooltip unavailable.", exception=exc)
 
     def _create_tooltip(self):
         self._tooltip_job = None

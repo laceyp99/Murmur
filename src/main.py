@@ -140,8 +140,8 @@ class MurmurApp:
         self._ollama_warmup_thread: threading.Thread | None = None
 
         self._running = False
-        self._vad_disabled_reason: str | None = None
-        self._live_vad_disabled_reason: str | None = None
+        self._vad_disabled = False
+        self._live_vad_disabled = False
         # Guards session stage changes and the UI feedback that goes with them.
         self._recording_stop_lock = threading.RLock()
         # Serializes startup and finalization so attempts never overlap.
@@ -186,7 +186,7 @@ class MurmurApp:
             try:
                 getattr(collector, method)(*args, **kwargs)
             except Exception:
-                print("Warning: Could not record usage statistics.")
+                diagnostics.warning("Could not record usage statistics.")
 
     def _stats_observer(self):
         """Capture this collector so late observations cannot target a new session."""
@@ -225,7 +225,7 @@ class MurmurApp:
                         recovered=stage == "ollama_cleanup" and outcome == "failed",
                     )
             except Exception:
-                print("Warning: Could not record stage statistics.")
+                diagnostics.warning("Could not record stage statistics.")
 
         return observe
 
@@ -235,7 +235,6 @@ class MurmurApp:
             return
 
         self._running = True
-        recovery_message = None
         should_retry_registration = False
 
         # Optional warmup finishes before hotkeys can begin a session. Failure
@@ -243,7 +242,9 @@ class MurmurApp:
         try:
             self.recorder.prepare()
         except Exception:
-            print("Warning: Could not keep microphone ready; using on-demand capture")
+            diagnostics.warning(
+                "Could not keep microphone ready; using on-demand capture"
+            )
 
         # Register hotkey
         configured_hotkey = self.config.hotkey
@@ -254,9 +255,7 @@ class MurmurApp:
         )
 
         if not success:
-            recovery_message, should_retry_registration = (
-                self._recover_failed_hotkey_registration()
-            )
+            should_retry_registration = self._recover_failed_hotkey_registration()
             if should_retry_registration:
                 success = self.hotkey_manager.register(
                     on_start=self._on_recording_start,
@@ -264,35 +263,31 @@ class MurmurApp:
                     on_state_change=self._on_state_change,
                 )
 
-        if recovery_message:
-            print(f"Warning: {recovery_message}")
-
         if not success:
             self._running = False
-            print("Failed to register hotkey. Exiting.")
+            diagnostics.error("Failed to register hotkey. Exiting.")
             sys.exit(1)
 
-        config_notice = self.config.get_startup_notice()
-        if config_notice:
-            print(f"Warning: {config_notice.describe()}")
+        if self.config.get_startup_notice():
+            diagnostics.warning("Configuration repaired. See Settings for details.")
 
-        print(f"\n{'=' * 50}")
-        print("murmur - Local Speech-to-Text")
-        print(f"{'=' * 50}")
-        print(f"Hotkey: {self.config.hotkey}")
-        print(f"Model: {self.config.model_name}")
-        print(f"Device: {self.transcriber.get_device_info()['device']}")
-        logging_status = "enabled" if self.logger.is_enabled() else "disabled"
-        print(f"Training data logging: {logging_status}")
-        print(f"Training data path: {self.logger.get_log_directory()}")
+        diagnostics.info("==================================================")
+        diagnostics.info("murmur - Local Speech-to-Text")
+        diagnostics.info("Hotkey registered. See Settings for the shortcut and model.")
+        device = self.transcriber.get_device_info()["device"]
+        if device in ("cpu", "cuda"):
+            diagnostics.info("Transcription device", device=device)
+        diagnostics.info("Training data logging", enabled=self.logger.is_enabled())
         if self.logger.is_enabled():
-            print(
+            diagnostics.info(
                 "Privacy notice: raw WAV audio and transcription text will be stored locally until you delete them from Settings."
             )
-            print(
-                f"Logged entries: {self.logger.get_entry_count()} ({self.logger.get_total_duration():.1f}s audio)"
+            diagnostics.info(
+                "Logged entries",
+                count=self.logger.get_entry_count(),
+                duration_s=self.logger.get_total_duration(),
             )
-        print(f"{'=' * 50}\n")
+        diagnostics.info("==================================================")
 
         if success and should_retry_registration:
             # The saved hotkey changed under the user; say so in Settings too.
@@ -309,7 +304,7 @@ class MurmurApp:
             # Start the shared UI thread now so the first recording shows promptly.
             self._show_overlay(HIDDEN)
         if self._start_ollama_warmup():
-            print("Warming Ollama model in the background...")
+            diagnostics.info("Warming Ollama model in the background...")
 
     def _start_ollama_warmup(self) -> bool:
         """Load optional Ollama cleanup in the background so Stop does not wait.
@@ -332,63 +327,22 @@ class MurmurApp:
         thread.start()
         return True
 
-    def _recover_failed_hotkey_registration(self) -> tuple[str | None, bool]:
-        """Recover from invalid or unregistrable configured hotkeys."""
-        configured_hotkey = self.config.hotkey
+    def _recover_failed_hotkey_registration(self) -> bool:
+        """Reset a custom hotkey and report whether registration can be retried."""
         fallback_hotkey = DEFAULT_CONFIG["hotkey"]
-        last_error = None
-        if hasattr(self.hotkey_manager, "get_last_registration_error"):
-            last_error = self.hotkey_manager.get_last_registration_error()
-        error_suffix = f" ({last_error})" if last_error else ""
-
-        if configured_hotkey != fallback_hotkey and not is_hotkey_valid(
-            configured_hotkey
-        ):
-            try:
-                self.config.set("hotkey", fallback_hotkey)
-            except ConfigError as exc:
-                print(f"Failed to reset invalid hotkey '{configured_hotkey}': {exc}")
-                return None, False
-
-            return (
-                (
-                    f"Configured hotkey '{configured_hotkey}' was invalid and has been reset "
-                    f"to '{fallback_hotkey}'."
-                ),
-                True,
+        if self.config.hotkey == fallback_hotkey:
+            diagnostics.warning(
+                "Default hotkey could not be registered. "
+                "Check permissions or whether another application is using it."
             )
-
-        if configured_hotkey == fallback_hotkey:
-            return (
-                (
-                    f"Default hotkey '{fallback_hotkey}' could not be registered{error_suffix}. "
-                    "Check permissions or whether another application is using it."
-                ),
-                False,
-            )
-
+            return False
         try:
             self.config.set("hotkey", fallback_hotkey)
         except ConfigError as exc:
-            print(
-                f"Failed to reset unregistrable hotkey '{configured_hotkey}' to "
-                f"'{fallback_hotkey}': {exc}"
-            )
-            return (
-                (
-                    f"Configured hotkey '{configured_hotkey}' could not be registered"
-                    f"{error_suffix}."
-                ),
-                False,
-            )
-
-        return (
-            (
-                f"Configured hotkey '{configured_hotkey}' could not be registered"
-                f"{error_suffix} and has been reset to '{fallback_hotkey}'."
-            ),
-            True,
-        )
+            diagnostics.error("Failed to reset configured hotkey.", exception=exc)
+            return False
+        diagnostics.warning("Hotkey reset to default. See Settings for details.")
+        return True
 
     def stop(self) -> None:
         """Stop the application."""
@@ -415,7 +369,7 @@ class MurmurApp:
         try:
             self.recorder.close()
         except Exception:
-            print("Warning: Failed to close microphone during shutdown")
+            diagnostics.warning("Failed to close microphone during shutdown")
         if should_stop:
             self._finish_recording_stop()
         else:
@@ -425,10 +379,10 @@ class MurmurApp:
                     if self.recorder.is_recording():
                         self.recorder.stop_recording()
                 except Exception:
-                    print("Warning: Failed to stop recording during shutdown")
+                    diagnostics.warning("Failed to stop recording during shutdown")
                 self._resume_owned_media()
 
-        print("\nmurmur stopped.")
+        diagnostics.info("\nmurmur stopped.")
         service = getattr(self, "_usage_stats", None)
         if service is not None:
             with contextlib.suppress(Exception):
@@ -457,7 +411,7 @@ class MurmurApp:
             try:
                 session.stats = service.start_session()
             except Exception:
-                print("Warning: Could not begin usage statistics.")
+                diagnostics.warning("Could not begin usage statistics.")
         preparation_started = time.perf_counter()
         self.recorder.set_capture_error_callback(
             lambda message: self._on_capture_error(message, session=session)
@@ -494,7 +448,7 @@ class MurmurApp:
             self._stop_live_transcription()
             self._stop_live_segmentation()
             if not self._startup_abandoned(request):
-                print(f"Error starting recording: {e}")
+                diagnostics.error("Could not start recording.", exception=e)
                 self.tray.set_status("Error")
                 self._show_overlay(ERROR, OVERLAY_START_FAILED)
             with self._recording_stop_lock:
@@ -509,7 +463,7 @@ class MurmurApp:
         with self._recording_stop_lock:
             if self._startup_abandoned(request) or session.stage is not Stage.ACTIVE:
                 return
-            print("Recording started...")
+            diagnostics.info("Recording started...")
             self.tray.set_status("Recording...")
             self._show_overlay(RECORDING)
 
@@ -538,7 +492,7 @@ class MurmurApp:
                 thread.start()
             except RuntimeError:
                 self._media_pause_thread = None
-                print("Warning: Could not start media pause worker")
+                diagnostics.warning("Could not start media pause worker")
 
     def _media_pause_allowed(self, session: Session) -> bool:
         """Do not start a media pause after this recording has begun stopping."""
@@ -558,9 +512,9 @@ class MurmurApp:
             if playing and self._media_pause_allowed(session):
                 session.paused_media_source = self.media_controller.pause()
                 if session.paused_media_source is None:
-                    print("Warning: Failed to pause media playback")
+                    diagnostics.warning("Failed to pause media playback")
         except Exception:
-            print("Warning: Failed to pause media playback")
+            diagnostics.warning("Failed to pause media playback")
 
     def _abort_startup(self, session: Session) -> None:
         """Undo a cancelled startup; the cancel owner releases the hotkey."""
@@ -587,9 +541,9 @@ class MurmurApp:
         session.paused_media_source = None
         try:
             if not self.media_controller.play(source_id):
-                print("Warning: Failed to resume media playback")
+                diagnostics.warning("Failed to resume media playback")
         except Exception:
-            print("Warning: Failed to resume media playback")
+            diagnostics.warning("Failed to resume media playback")
 
     def _start_media_resume(self) -> None:
         """Restore playback beside finalization so a slow media call cannot delay
@@ -655,7 +609,7 @@ class MurmurApp:
             updater.schedule_update(info)
         except Exception as exc:
             self.hotkey_manager.resume_requests()
-            print(f"Could not start update ({type(exc).__name__}).")
+            diagnostics.error("Could not start update.", exception=exc)
             return False
         self.stop()
         return True
@@ -758,7 +712,7 @@ class MurmurApp:
 
     def _stop_and_finalize_session(self) -> None:
         """Preserve normal stop's drain path and discard deliberately cancelled work."""
-        print("Recording stopped.")
+        diagnostics.info("Recording stopped.")
         if not self._cancel_event.is_set():
             self.tray.set_status("Finalizing...")
         finalization_started_at = time.perf_counter()
@@ -799,7 +753,7 @@ class MurmurApp:
                 "finish",
                 "failed" if self._capture_failed() else "no_speech",
             )
-            print("Warning: No audio data captured.")
+            diagnostics.warning("No audio data captured.")
             self._show_overlay(ERROR, OVERLAY_NO_AUDIO)
 
     def _capture_failed(self) -> bool:
@@ -830,9 +784,9 @@ class MurmurApp:
         """Notify the user and finalize a recording stopped by the duration cap."""
         if not self._claim_recording_stop(session):
             return
-        print(
-            "Maximum recording duration reached "
-            f"({duration_seconds:g}s). Finalizing recording."
+        diagnostics.info(
+            "Maximum recording duration reached. Finalizing recording.",
+            duration_s=duration_seconds,
         )
         session.limit_stop_seconds = duration_seconds
         self.hotkey_manager.set_processing()
@@ -844,7 +798,7 @@ class MurmurApp:
             return
         session.capture_error = True
         self._stats("issue", "capture", "capture_failed")
-        print(f"Warning: {message}. Recording ended early; finalizing captured audio.")
+        diagnostics.warning("Recording ended early; finalizing captured audio.")
         self.tray.set_status("Microphone error")
         self.hotkey_manager.set_processing()
         self._finish_recording_stop()
@@ -858,8 +812,8 @@ class MurmurApp:
         """Finalize stop-time output from the live transcript, or fall back offline."""
         check_cancelled(self._cancel_event)
         if audio_data.input_overflowed:
-            print(
-                "Warning: Microphone input overflow; some audio was lost. "
+            diagnostics.warning(
+                "Microphone input overflow; some audio was lost. "
                 "Finalizing captured audio; transcript may be incomplete."
             )
         self._stats("update", reached_transcription=True, transcription_route="live")
@@ -868,9 +822,8 @@ class MurmurApp:
         if degraded_reason is not None:
             self._stats("update", error_fallback=True)
             self._stats("issue", "live_whisper", "live_degraded")
-            reason = degraded_reason or "Live transcription degraded"
-            print(
-                f"Warning: {reason}. Recomputing final transcript from the full recording."
+            diagnostics.warning(
+                "Live transcription degraded. Recomputing final transcript from the full recording."
             )
             self._process_audio(
                 audio_data,
@@ -910,7 +863,7 @@ class MurmurApp:
         """Process recorded audio through transcription."""
         self.hotkey_manager.set_processing()
 
-        print(f"Processing {audio_data.duration:.1f}s of audio...")
+        diagnostics.info("Processing audio...", duration_s=audio_data.duration)
 
         try:
             self._stats("update", reached_transcription=True)
@@ -935,7 +888,7 @@ class MurmurApp:
                 covered_by=("local_cleanup_failed",),
             )
             self._stats("finish", "failed")
-            print("Transcription failed.")
+            diagnostics.error("Transcription failed.")
             self._show_overlay(ERROR, OVERLAY_TRANSCRIPTION_FAILED)
 
     def _transcribe_audio(self, audio_data: AudioData) -> FinalTranscript:
@@ -945,8 +898,7 @@ class MurmurApp:
         if segmenter is None:
             self._stats("update", transcription_route="full_clip", error_fallback=True)
             self._stats("issue", "offline_segmentation", "vad_unavailable")
-            reason = self._vad_disabled_reason or "VAD unavailable"
-            print(f"Warning: {reason}. Falling back to full clip.")
+            diagnostics.warning("VAD unavailable. Falling back to full clip.")
             return self.transcriber.transcribe(
                 audio_data, cancel_event=self._cancel_event
             )
@@ -963,8 +915,8 @@ class MurmurApp:
             )
             self._stats("issue", "offline_segmentation", "vad_error")
             self._stats("update", transcription_route="full_clip", error_fallback=True)
-            print(
-                f"Warning: VAD segmentation failed: {exc}. Falling back to full clip."
+            diagnostics.warning(
+                "VAD segmentation failed. Falling back to full clip.", exception=exc
             )
             check_cancelled(self._cancel_event)
             return self.transcriber.transcribe(
@@ -985,17 +937,17 @@ class MurmurApp:
             self._stats(
                 "issue", "offline_segmentation", "vad_no_segments", category="routing"
             )
-            print(
-                "Warning: No VAD speech segments detected. Falling back to full clip."
+            diagnostics.warning(
+                "No VAD speech segments detected. Falling back to full clip."
             )
             return self.transcriber.transcribe(
                 audio_data, cancel_event=self._cancel_event
             )
 
-        print(f"Detected {len(segments)} speech segment(s).")
+        diagnostics.info("Detected speech segments", count=len(segments))
         self._stats("update", transcription_route="offline_segmented")
         for index, segment in enumerate(segments):
-            print(f"  Segment {index}: {segment.duration:.2f}s")
+            diagnostics.debug("Segment", segment_id=index, duration_s=segment.duration)
 
         return self.transcriber.transcribe_segments(
             segments, debug=True, cancel_event=self._cancel_event
@@ -1038,7 +990,7 @@ class MurmurApp:
                 return
         if not text:
             self._stats("finish", "no_speech")
-            print("Warning: No speech detected.")
+            diagnostics.warning("No speech detected.")
             if not self._shutdown_event.is_set():
                 self._show_overlay(ERROR, OVERLAY_NO_SPEECH)
             return
@@ -1072,18 +1024,18 @@ class MurmurApp:
             return
 
         if copied:
-            print(f"Finalized in {runtime:.1f}s; copied to clipboard.")
-            self._print_live_segment_metrics(live_segment_metrics)
+            diagnostics.info("Finalized; copied to clipboard.", elapsed_s=runtime)
+            self._log_live_segment_metrics(live_segment_metrics)
             self._show_overlay(
                 SUCCESS, _copied_message(session, audio_data, transcript)
             )
             return
 
-        print(f"Finalized in {runtime:.1f}s; failed to copy to clipboard.")
+        diagnostics.error("Finalized; failed to copy to clipboard.", elapsed_s=runtime)
         self._show_overlay(ERROR, OVERLAY_CLIPBOARD_FAILED)
-        self._print_live_segment_metrics(live_segment_metrics)
+        self._log_live_segment_metrics(live_segment_metrics)
         if log_entry is not None:
-            print("The transcript was saved to training data.")
+            diagnostics.info("The transcript was saved to training data.")
 
     def _show_overlay(self, state: str, message: str = "") -> None:
         """Mirror session state in the optional overlay without affecting dictation."""
@@ -1106,7 +1058,7 @@ class MurmurApp:
                 state, session.id if session is not None else 0, message
             )
         except Exception:
-            print("Recording overlay request failed.")
+            diagnostics.error("Recording overlay request failed.")
 
     def _close_overlay(self) -> None:
         """Hide and release the overlay window, if one was started."""
@@ -1115,35 +1067,19 @@ class MurmurApp:
 
             close_overlay()
         except Exception:
-            print("Recording overlay cleanup failed.")
+            diagnostics.error("Recording overlay cleanup failed.")
 
-    def _print_live_segment_metrics(
-        self, live_segment_metrics: LiveSegmentMetrics
-    ) -> None:
-        """Emit content-safe live segment metric summary to stdout."""
-        avg_latency = self._format_optional_seconds(
-            live_segment_metrics.latency_avg_seconds
+    def _log_live_segment_metrics(self, metrics: LiveSegmentMetrics) -> None:
+        diagnostics.info(
+            "Live segments:",
+            count=metrics.segment_count,
+            avg_latency_s=metrics.latency_avg_seconds,
+            max_latency_s=metrics.latency_max_seconds,
         )
-        max_latency = self._format_optional_seconds(
-            live_segment_metrics.latency_max_seconds
-        )
-        print(
-            "Live segments: "
-            f"count={live_segment_metrics.segment_count} "
-            f"avg_latency={avg_latency} "
-            f"max_latency={max_latency}"
-        )
-
-    def _format_optional_seconds(self, value: float | None) -> str:
-        """Format optional second values for content-safe stdout metrics."""
-        if value is None:
-            return "n/a"
-
-        return f"{value:.2f}s"
 
     def _get_segmenter(self, sample_rate: int) -> WebRTCVADSegmenter | None:
         """Return a cached segmenter, or disable VAD if initialization fails."""
-        if self._vad_disabled_reason is not None:
+        if self._vad_disabled:
             return None
 
         if self.segmenter is not None and self.segmenter.sample_rate == sample_rate:
@@ -1153,7 +1089,8 @@ class MurmurApp:
             self.segmenter = self._build_segmenter(sample_rate)
         except Exception as exc:
             self.segmenter = None
-            self._vad_disabled_reason = f"VAD unavailable: {exc}"
+            self._vad_disabled = True
+            diagnostics.debug("VAD initialization failed.", exception=exc)
             return None
 
         return self.segmenter
@@ -1166,17 +1103,15 @@ class MurmurApp:
         """Start live VAD segmentation if the runtime supports it."""
         self._stop_live_segmentation()
 
-        if self._live_vad_disabled_reason is not None:
-            print(
-                f"Warning: {self._live_vad_disabled_reason}. Live segmentation disabled."
-            )
+        if self._live_vad_disabled:
+            diagnostics.warning("Live VAD unavailable. Live segmentation disabled.")
             return
 
         try:
             worker = self._build_live_segmenter(self.recorder.sample_rate)
         except Exception as exc:
-            self._live_vad_disabled_reason = f"Live VAD unavailable: {exc}"
-            print(f"Warning: {self._live_vad_disabled_reason}")
+            self._live_vad_disabled = True
+            diagnostics.warning("Live VAD unavailable.", exception=exc)
             self.recorder.set_block_callback(None)
             self.recorder.set_block_callback_error_handler(None)
             return
@@ -1247,12 +1182,10 @@ class MurmurApp:
 
     def _on_live_segment_ready(self, segment: LiveSpeechSegment) -> None:
         """Emit debug logging and queue sealed live segments for transcription."""
-        print(
-            "Live segment sealed: "
-            f"id={segment.segment_id} "
-            f"start={segment.start_sample} "
-            f"end={segment.end_sample} "
-            f"duration={segment.duration:.2f}s"
+        diagnostics.debug(
+            "Live segment sealed",
+            segment_id=segment.segment_id,
+            duration_s=segment.duration,
         )
 
         if self.live_transcription_worker is not None:
@@ -1260,30 +1193,25 @@ class MurmurApp:
 
     def _on_live_segment_queued(self, segment: LiveSegmentLike) -> None:
         """Emit debug logging when a live segment is queued for transcription."""
-        print(
-            "Live segment queued: "
-            f"id={segment.segment_id} "
-            f"duration={segment.duration:.2f}s"
+        diagnostics.debug(
+            "Live segment queued",
+            segment_id=segment.segment_id,
+            duration_s=segment.duration,
         )
 
     def _on_live_segment_transcribed(self, chunk: TranscriptChunk) -> None:
         """Emit debug logging when a live segment finishes transcribing."""
-        print(
-            "Live segment transcribed: "
-            f"id={chunk.segment_id} "
-            f"latency={chunk.latency_seconds:.2f}s "
-            f"text_length={len(chunk.text)}"
+        diagnostics.debug(
+            "Live segment transcribed",
+            segment_id=chunk.segment_id,
+            elapsed_s=chunk.latency_seconds,
         )
 
     def _on_live_chunk_appended(
         self, chunk: TranscriptChunk, current_text: str
     ) -> None:
         """Emit debug logging when transcript text is appended in segment order."""
-        print(
-            "Live transcript appended: "
-            f"id={chunk.segment_id} "
-            f"current_text_length={len(current_text)}"
-        )
+        diagnostics.debug("Live transcript appended", segment_id=chunk.segment_id)
 
     def _on_live_segment_failed(
         self,
@@ -1292,7 +1220,12 @@ class MurmurApp:
         attempt_count: int,
     ) -> None:
         """Emit debug logging when live transcription permanently fails for a segment."""
-        print(f"Live segment failed: id={segment.segment_id} attempts={attempt_count}")
+        diagnostics.warning(
+            "Live segment failed",
+            segment_id=segment.segment_id,
+            attempts=attempt_count,
+            exception=exc,
+        )
 
     def _on_live_pipeline_degraded(self, message: str) -> None:
         """Mark the live pipeline degraded and record it once per recording."""
@@ -1301,11 +1234,11 @@ class MurmurApp:
             return
 
         session.live_degraded_reason = message
-        print(f"Warning: {message}")
+        diagnostics.warning("Live processing degraded. Full recording preserved.")
 
     def _on_live_block_callback_error(self, exc: Exception) -> None:
         """Handle a recorder block callback failure during live segmentation."""
-        print("Live audio callback failed.")
+        diagnostics.error("Live audio callback failed.", exception=exc)
         self._on_live_pipeline_degraded("Live audio callback failed.")
 
     def _on_state_change(self, state: HotkeyState) -> None:
@@ -1317,7 +1250,7 @@ def main():
     """Main entry point for the application."""
     # The console script enters here directly; run.py has usually started this.
     capture_build_info_in_background()
-    print("Starting murmur...")
+    diagnostics.info("Starting murmur...")
     app = None
     tray_thread = None
     tray_error = None
@@ -1350,9 +1283,9 @@ def main():
             app.tray.run()
 
     except KeyboardInterrupt:
-        print("\nInterrupted by user.")
+        diagnostics.info("\nInterrupted by user.")
     except Exception as e:
-        print(f"Fatal error: {e}")
+        diagnostics.error("Fatal error.", exception=e)
         sys.exit(1)
     finally:
         try:

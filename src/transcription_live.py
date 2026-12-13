@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from queue import Empty, Queue
 from typing import TYPE_CHECKING, Protocol
 
+from . import diagnostics
 from .observations import ObservationCallback, observe_transcription
 
 if TYPE_CHECKING:
@@ -230,6 +231,12 @@ class LiveTranscriptionWorker:
                 if attempt_count <= self.max_segment_retries:
                     continue
 
+                diagnostics.warning(
+                    "Live transcription failed for segment.",
+                    segment_id=segment.segment_id,
+                    attempts=attempt_count,
+                    exception=exc,
+                )
                 message = (
                     "Live transcription failed for "
                     f"segment {segment.segment_id} after {attempt_count} attempts."
@@ -260,7 +267,6 @@ class LiveTranscriptionWorker:
             if should_notify:
                 self._degraded_notified = True
 
-        print(f"Warning: {message}")
         if should_notify:
             self._invoke_callback("on_worker_degraded", message)
 
@@ -271,8 +277,8 @@ class LiveTranscriptionWorker:
 
         try:
             callback(*args)
-        except Exception:
-            print(f"Live transcription callback '{attr_name}' failed.")
+        except Exception as exc:
+            diagnostics.warning("Live transcription callback failed.", exception=exc)
 
     def is_degraded(self) -> bool:
         with self._state_lock:

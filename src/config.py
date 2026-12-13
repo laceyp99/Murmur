@@ -201,18 +201,6 @@ class StartupNotice:
             or self.backup_name is not None
         )
 
-    def describe(self) -> str:
-        """Plain-text version for the console."""
-        lines = [f"{self.title}: {self.summary}."]
-        lines += [
-            f"{repair.label}: '{repair.saved}' {repair.reason}, now {repair.now}."
-            for repair in self.repairs
-            if len(self.repairs) > 1
-        ]
-        if self.backup_name:
-            lines.append(f"Original file backed up as {self.backup_name}.")
-        return "\n".join(lines)
-
 
 class ConfigError(RuntimeError):
     """Raised when murmur cannot read or write its config safely."""

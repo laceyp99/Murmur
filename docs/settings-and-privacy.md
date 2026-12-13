@@ -198,10 +198,10 @@ console warning, so use Settings to retry and see registry errors.
 
 ## Diagnostic logs
 
-To troubleshoot a background launch, turn on **Enable diagnostic logging**
-under **Data Privacy**, save, and reproduce the problem. Startup diagnostics
-include model preloading and failures to sync Start with Windows. For more
-detail, turn on **Include debug details** before reproducing the problem.
+To troubleshoot background dictation, turn on **Enable diagnostic logging**
+under **Data Privacy**, save, and reproduce the problem. Diagnostics include
+startup, capture, transcription, fallback and clipboard outcomes.
+For per-segment timings, turn on **Include debug details** before reproducing the problem.
 Both options default to off. Debug details apply to the file only.
 
 Diagnostics use predefined messages and limited fields such as elapsed time

@@ -5,6 +5,8 @@ Handles copying transcribed text to the system clipboard.
 
 import pyperclip
 
+from . import diagnostics
+
 
 class ClipboardManager:
     """
@@ -31,8 +33,8 @@ class ClipboardManager:
             pyperclip.copy(text)
             self._last_copied = text
             return True
-        except Exception:
-            print("Failed to copy to clipboard.")
+        except Exception as exc:
+            diagnostics.error("Failed to copy to clipboard.", exception=exc)
             return False
 
     def get_last_copied(self) -> str | None:
@@ -43,7 +45,8 @@ class ClipboardManager:
         """Get the current clipboard content."""
         try:
             return pyperclip.paste()
-        except Exception:
+        except Exception as exc:
+            diagnostics.warning("Failed to read clipboard.", exception=exc)
             return None
 
     def clear(self) -> bool:
@@ -51,7 +54,8 @@ class ClipboardManager:
         try:
             pyperclip.copy("")
             return True
-        except Exception:
+        except Exception as exc:
+            diagnostics.warning("Failed to clear clipboard.", exception=exc)
             return False
 
 

@@ -143,7 +143,7 @@ def test_tray_background_cancel_failure_omits_exception_contents(capsys):
         raise ValueError("private transcript")
 
     TrayManager(on_cancel_callback=fail)._run_cancel(7)
-    error = capsys.readouterr().err
+    error = capsys.readouterr().out
     assert "ValueError" in error
     assert "private transcript" not in error
 

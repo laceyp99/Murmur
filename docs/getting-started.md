@@ -325,8 +325,9 @@ little background playback may enter the opening audio.
 The overlay does not take focus. Turn it off with **Settings > General > Show
 recording overlay**. With it disabled, the tray status changes from
 `Preparing...` to `Recording...` when capture starts. A startup hotkey reset
-still appears in the Settings banner. Copy caveats and errors appear only in
-console output, which is not visible when murmur runs in the background.
+still appears in the Settings banner. Copy caveats and errors appear in the
+console. For background troubleshooting, enable
+[diagnostic logs](settings-and-privacy.md#diagnostic-logs) before reproducing the issue.
 
 ## Development checks
 

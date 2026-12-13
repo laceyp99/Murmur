@@ -113,8 +113,8 @@ def make_app(segmenter, transcriber, config=None):
     app.live_transcript_accumulator = None
     app.transcriber = transcriber
     app.config = config or FakeConfig()
-    app._vad_disabled_reason = None
-    app._live_vad_disabled_reason = None
+    app._vad_disabled = False
+    app._live_vad_disabled = False
     app._recording_stop_lock = threading.RLock()
     app._lifecycle_lock = threading.RLock()
     app._shutdown_event = threading.Event()
@@ -245,29 +245,17 @@ class FakeStartupConfig:
 
 
 class FakeStartupHotkeyManager:
-    def __init__(self, config, should_succeed, error_by_hotkey=None):
+    def __init__(self, config, should_succeed):
         self.config = config
         self.should_succeed = should_succeed
         self.register_calls = []
-        self.error_by_hotkey = error_by_hotkey or {}
-        self.last_registration_error = None
 
     def register(self, on_start=None, on_stop=None, on_state_change=None):
         self.register_calls.append(self.config.hotkey)
-        success = self.should_succeed(self.config.hotkey)
-        if success:
-            self.last_registration_error = None
-        else:
-            self.last_registration_error = self.error_by_hotkey.get(
-                self.config.hotkey, "keyboard backend unavailable"
-            )
-        return success
+        return self.should_succeed(self.config.hotkey)
 
     def unregister(self):
         return None
-
-    def get_last_registration_error(self):
-        return self.last_registration_error
 
 
 class FakeMediaController:
@@ -365,7 +353,6 @@ def test_transcribe_audio_disables_vad_when_segmenter_init_fails(monkeypatch):
     assert len(init_attempts) == 1
     assert len(transcriber.segment_calls) == 0
     assert transcriber.audio_calls == [audio_data, audio_data]
-    assert app._vad_disabled_reason == "VAD unavailable: missing webrtcvad"
 
 
 def test_get_segmenter_builds_from_vad_config(monkeypatch):
@@ -538,7 +525,13 @@ def test_start_live_transcription_replaces_existing_worker():
     app._stop_live_transcription()
 
 
-def test_live_transcription_callback_stdout_omits_transcript_text(capsys):
+def test_live_transcription_diagnostics_omit_transcript_text(
+    capsys, monkeypatch, tmp_path, request
+):
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    diagnostics = main_module.diagnostics
+    diagnostics.configure(enabled=True, debug=True)
+    request.addfinalizer(lambda: diagnostics.configure(enabled=False, debug=False))
     transcriber = FakeTranscriber()
     app = make_app(segmenter=None, transcriber=transcriber)
     chunk = main_module.TranscriptChunk(
@@ -556,11 +549,13 @@ def test_live_transcription_callback_stdout_omits_transcript_text(capsys):
     )
 
     stdout = capsys.readouterr().out
-    assert "Live segment transcribed: id=7 latency=0.42s text_length=18" in stdout
-    assert "Live transcript appended: id=7 current_text_length=30" in stdout
-    assert "Live segment failed: id=7 attempts=2" in stdout
-    assert "private live chunk" not in stdout
-    assert "leaked in exception" not in stdout
+    log = (diagnostics.log_directory() / "murmur.log").read_text(encoding="utf-8")
+    assert "Live segment transcribed segment_id=7 elapsed_s=0.42" in log
+    assert "Live transcript appended segment_id=7" in log
+    assert "Live segment transcribed" not in stdout
+    assert "Live segment failed segment_id=7 attempts=2" in stdout
+    assert "private live chunk" not in stdout + log
+    assert "leaked in exception" not in stdout + log
 
 
 @pytest.mark.parametrize("warmup_fails", [False, True])
@@ -622,7 +617,6 @@ def test_start_exits_when_valid_hotkey_registration_still_fails(
     hotkey_manager = FakeStartupHotkeyManager(
         config,
         lambda hotkey: False,
-        {DEFAULT_CONFIG["hotkey"]: "keyboard hook unavailable"},
     )
     app = make_start_app(config, hotkey_manager)
 
@@ -641,10 +635,8 @@ def test_start_exits_when_valid_hotkey_registration_still_fails(
     assert config.set_calls == []
     assert config.added_notices == []
     assert overlay_calls == []
-    assert (
-        "Default hotkey 'ctrl+shift+space' could not be registered (keyboard hook unavailable)."
-        in capsys.readouterr().out
-    )
+    output = capsys.readouterr().out
+    assert "Default hotkey could not be registered" in output
 
 
 def test_start_preserves_config_recovery_notice_for_settings(overlay_calls):
@@ -706,7 +698,6 @@ def test_hotkey_pre_dispatch_cancel_does_not_poison_next_attempt(
     manager._on_stop = app._on_recording_stop
     manager._on_state_change = app._on_state_change
     manager._hotkey_registered = False
-    manager._last_registration_error = None
     manager._removers = []
     manager._guard = None
     manager._lock = threading.Lock()
@@ -772,7 +763,6 @@ def test_start_recovers_from_runtime_hotkey_registration_failure(
     hotkey_manager = FakeStartupHotkeyManager(
         config,
         lambda hotkey: hotkey == DEFAULT_CONFIG["hotkey"],
-        {"ctrl+alt+space": "keyboard hook unavailable"},
     )
     app = make_start_app(config, hotkey_manager)
 
@@ -836,7 +826,7 @@ def test_finalize_recording_uses_live_transcript_before_offline_fallback(
         }
     ]
     stdout = capsys.readouterr().out
-    assert "Live segments: count=2 avg_latency=49.55s max_latency=99.00s" in stdout
+    assert "Live segments: count=2 avg_latency_s=49.55 max_latency_s=99.00" in stdout
     # Readiness belongs to the stop owner after finalization and worker teardown.
     assert app.tray.statuses == []
     assert app.hotkey_manager.processing_calls == 1
@@ -866,8 +856,8 @@ def test_complete_transcription_stdout_omits_transcript_on_success(
     )
 
     stdout = capsys.readouterr().out
-    assert "Finalized in 1.2s; copied to clipboard." in stdout
-    assert "Live segments: count=0 avg_latency=n/a max_latency=n/a" in stdout
+    assert "Finalized; copied to clipboard. elapsed_s=1.20" in stdout
+    assert "Live segments: count=0" in stdout
     assert "private dictated text" not in stdout
     assert copied_text == ["private dictated text"]
     assert overlay_calls == [(main_module.SUCCESS, 0, "")]
@@ -976,7 +966,7 @@ def test_process_audio_logs_empty_live_segment_metrics_for_offline_fallback(
     app._process_audio(audio_data, finalization_started_at=10.0)
 
     stdout = capsys.readouterr().out
-    assert "Live segments: count=0 avg_latency=n/a max_latency=n/a" in stdout
+    assert "Live segments: count=0" in stdout
     [(logged_audio, logged_text)] = app.logger.entries
     assert logged_audio is audio_data
     assert logged_text == "Fallback text."
@@ -1008,8 +998,8 @@ def test_complete_transcription_stdout_omits_transcript_on_clipboard_failure(
     )
 
     stdout = capsys.readouterr().out
-    assert "Finalized in 1.5s; failed to copy to clipboard." in stdout
-    assert "Live segments: count=2 avg_latency=0.25s max_latency=0.40s" in stdout
+    assert "Finalized; failed to copy to clipboard. elapsed_s=1.50" in stdout
+    assert "Live segments: count=2 avg_latency_s=0.25 max_latency_s=0.40" in stdout
     assert "private dictated text" not in stdout
     assert "The transcript was saved to training data." in stdout
     assert overlay_calls == [(main_module.ERROR, 0, "Couldn't copy to clipboard")]
@@ -1601,7 +1591,7 @@ def test_on_recording_stop_finalizes_live_pipeline_and_resumes_media(
     assert logged_audio is audio_data
     assert logged_text == "FINAL:tail kept"
     stdout = capsys.readouterr().out
-    assert "Live segments: count=1 avg_latency=0.10s max_latency=0.10s" in stdout
+    assert "Live segments: count=1 avg_latency_s=0.10 max_latency_s=0.10" in stdout
     assert app.media_controller.play_calls == 1
     assert app.hotkey_manager.processing_calls == 1
     assert app.hotkey_manager.idle_calls == 1
