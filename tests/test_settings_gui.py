@@ -1,4 +1,5 @@
 import queue
+import tkinter as tk
 from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -191,6 +192,60 @@ def test_save_diagnostics_independently_of_training(
     settings_module.messagebox.askyesno.assert_not_called()
     assert window.config.enable_logging is False
     assert window.config.get("logging_consent_updated_at") is None
+
+
+def test_debug_switch_tracks_logging_without_clearing_preference(monkeypatch):
+    interpreter = tk.Tcl()
+    logging_enabled = tk.BooleanVar(interpreter, value=False)
+    debug = tk.BooleanVar(interpreter, value=True)
+    switch = Mock()
+    monkeypatch.setattr(settings_module.ctk, "CTkFrame", Mock())
+    monkeypatch.setattr(settings_module.ctk, "CTkLabel", Mock())
+    monkeypatch.setattr(settings_module.ctk, "CTkSwitch", Mock(return_value=switch))
+    window = settings_module.SettingsWindow.__new__(settings_module.SettingsWindow)
+    window._add_switch(
+        None, 0, "Include debug details", debug, "Help", enabled_by=logging_enabled
+    )
+
+    assert switch.configure.call_args.kwargs["state"] == "disabled"
+    logging_enabled.set(True)
+    assert switch.configure.call_args.kwargs["state"] == "normal"
+    logging_enabled.set(False)
+    assert switch.configure.call_args.kwargs["state"] == "disabled"
+    assert debug.get()
+
+
+def test_open_training_folder_without_enabling_logging(
+    autostart_window, monkeypatch, tmp_path
+):
+    folder = tmp_path / "training_data"
+    monkeypatch.setattr(settings_module, "get_training_data_dir", lambda: folder)
+    open_folder = Mock()
+    monkeypatch.setattr(settings_module.os, "startfile", open_folder, raising=False)
+
+    autostart_window._open_training_data_folder()
+
+    assert folder.is_dir()
+    open_folder.assert_called_once_with(folder)
+    assert not autostart_window.config.enable_logging
+    assert not autostart_window.logging_var.get()
+
+
+def test_training_folder_creation_failure_reports_error(
+    autostart_window, monkeypatch, tmp_path
+):
+    blocked = tmp_path / "training_data"
+    blocked.touch()
+    monkeypatch.setattr(settings_module, "get_training_data_dir", lambda: blocked)
+    open_folder = Mock()
+    monkeypatch.setattr(settings_module.os, "startfile", open_folder, raising=False)
+
+    autostart_window._open_training_data_folder()
+
+    open_folder.assert_not_called()
+    assert (
+        "training data folder" in settings_module.messagebox.showerror.call_args.args[1]
+    )
 
 
 def test_open_logs_folder_before_logging_is_enabled(

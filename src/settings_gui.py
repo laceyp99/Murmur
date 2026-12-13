@@ -916,39 +916,38 @@ class SettingsWindow:
             self.logging_var,
             "Stores raw WAV audio and transcript text locally after confirmation.",
         )
-        ctk.CTkLabel(
+        self._add_privacy_actions(
             privacy,
-            text=f"Training data location:\n{get_training_data_dir()}",
-            anchor="w",
-            justify="left",
-            wraplength=620,
-        ).grid(row=1, column=0, sticky="ew", padx=16, pady=(10, 6))
-        ctk.CTkButton(
-            privacy,
-            text="Delete Training Data",
-            command=self._purge_training_data,
-            **_DANGER_BUTTON,
-        ).grid(row=2, column=0, sticky="w", padx=16, pady=(4, 10))
+            row=1,
+            open_text="Open Training Data Folder",
+            open_folder=self._open_training_data_folder,
+            delete_text="Delete Training Data",
+            delete=self._purge_training_data,
+        )
 
         ctk.CTkFrame(privacy, height=1, fg_color=("gray65", "gray35")).grid(
-            row=3, column=0, sticky="ew", padx=16, pady=8
+            row=2, column=0, sticky="ew", padx=16, pady=8
         )
-        for row, key in enumerate(("diagnostic_logging", "diagnostic_debug"), start=4):
+        for row, key in enumerate(("diagnostic_logging", "diagnostic_debug"), start=3):
             setting = SETTINGS_BY_KEY[key]
             self._add_switch(
-                privacy, row, setting.label, self.setting_vars[key], setting.help_text
+                privacy,
+                row,
+                setting.label,
+                self.setting_vars[key],
+                setting.help_text,
+                enabled_by=self.diagnostic_logging_var
+                if key == "diagnostic_debug"
+                else None,
             )
-        actions = ctk.CTkFrame(privacy, fg_color="transparent")
-        actions.grid(row=6, column=0, sticky="w", padx=16, pady=(4, 10))
-        ctk.CTkButton(
-            actions, text="Open Logs Folder", command=self._open_logs_folder
-        ).grid(row=0, column=0, padx=(0, 8))
-        ctk.CTkButton(
-            actions,
-            text="Delete Diagnostic Logs",
-            command=self._delete_diagnostic_logs,
-            **_DANGER_BUTTON,
-        ).grid(row=0, column=1)
+        self._add_privacy_actions(
+            privacy,
+            row=5,
+            open_text="Open Logs Folder",
+            open_folder=self._open_logs_folder,
+            delete_text="Delete Diagnostic Logs",
+            delete=self._delete_diagnostic_logs,
+        )
 
         self._setup_statistics(tab_contents["Statistics"])
 
@@ -1337,22 +1336,48 @@ class SettingsWindow:
         text: str,
         variable: tk.BooleanVar,
         help_text: str = "",
+        *,
+        enabled_by: tk.BooleanVar | None = None,
     ) -> None:
         frame = ctk.CTkFrame(parent, fg_color="transparent")
         frame.grid(row=row, column=0, sticky="ew", padx=16, pady=10)
         frame.grid_columnconfigure(0, weight=1)
-        ctk.CTkSwitch(frame, text=text, variable=variable).grid(
-            row=0, column=0, sticky="w"
-        )
+        switch = ctk.CTkSwitch(frame, text=text, variable=variable)
+        switch.grid(row=0, column=0, sticky="w")
+        description = None
         if help_text:
-            ctk.CTkLabel(
+            description = ctk.CTkLabel(
                 frame,
                 text=help_text,
                 anchor="w",
                 justify="left",
                 text_color=("gray35", "gray70"),
                 wraplength=620,
-            ).grid(row=1, column=0, sticky="ew", pady=(4, 0))
+            )
+            description.grid(row=1, column=0, sticky="ew", pady=(4, 0))
+
+        if enabled_by is not None:
+            button = switch.cget("button_color")
+            progress = switch.cget("progress_color")
+            muted = switch.cget("text_color_disabled")
+
+            def sync_state(*_args: str) -> None:
+                enabled = enabled_by.get()
+                switch.configure(
+                    state="normal" if enabled else "disabled",
+                    button_color=button if enabled else muted,
+                    progress_color=progress if enabled else ("gray75", "gray35"),
+                )
+                if description is not None:
+                    description.configure(
+                        text_color=("gray35", "gray70") if enabled else muted
+                    )
+
+            sync_state()
+            trace = enabled_by.trace_add("write", sync_state)
+            frame.bind(
+                "<Destroy>", lambda _event: enabled_by.trace_remove("write", trace)
+            )
 
     def _add_number_row(
         self, parent: ctk.CTkScrollableFrame, row: int, setting: SettingMetadata
@@ -1753,15 +1778,40 @@ class SettingsWindow:
         ):
             self._statistics_request("clear")
 
+    def _add_privacy_actions(
+        self,
+        parent: ctk.CTkScrollableFrame,
+        *,
+        row: int,
+        open_text: str,
+        open_folder: Callable[[], None],
+        delete_text: str,
+        delete: Callable[[], None],
+    ) -> None:
+        actions = ctk.CTkFrame(parent, fg_color="transparent")
+        actions.grid(row=row, column=0, sticky="w", padx=16, pady=(4, 10))
+        ctk.CTkButton(actions, text=open_text, command=open_folder, width=180).grid(
+            row=0, column=0, padx=(0, 8)
+        )
+        ctk.CTkButton(
+            actions, text=delete_text, command=delete, width=150, **_DANGER_BUTTON
+        ).grid(row=0, column=1)
+
+    def _open_training_data_folder(self) -> None:
+        self._open_folder(get_training_data_dir, "training data")
+
     def _open_logs_folder(self) -> None:
+        self._open_folder(diagnostics.log_directory, "diagnostic logs")
+
+    def _open_folder(self, get_folder: Callable[[], Path], name: str) -> None:
         try:
-            folder = diagnostics.log_directory()
+            folder = get_folder()
             folder.mkdir(parents=True, exist_ok=True)
             os.startfile(folder)
         except OSError:
             messagebox.showerror(
                 _APP_DISPLAY_NAME,
-                "Could not open the diagnostic logs folder.",
+                f"Could not open the {name} folder.",
                 parent=self.root,
             )
 
