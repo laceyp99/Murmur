@@ -1,4 +1,5 @@
 import queue
+import tkinter as tk
 from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -191,6 +192,27 @@ def test_save_diagnostics_independently_of_training(
     settings_module.messagebox.askyesno.assert_not_called()
     assert window.config.enable_logging is False
     assert window.config.get("logging_consent_updated_at") is None
+
+
+def test_debug_switch_tracks_logging_without_clearing_preference(monkeypatch):
+    interpreter = tk.Tcl()
+    logging_enabled = tk.BooleanVar(interpreter, value=False)
+    debug = tk.BooleanVar(interpreter, value=True)
+    switch = Mock()
+    monkeypatch.setattr(settings_module.ctk, "CTkFrame", Mock())
+    monkeypatch.setattr(settings_module.ctk, "CTkLabel", Mock())
+    monkeypatch.setattr(settings_module.ctk, "CTkSwitch", Mock(return_value=switch))
+    window = settings_module.SettingsWindow.__new__(settings_module.SettingsWindow)
+    window._add_switch(
+        None, 0, "Include debug details", debug, "Help", enabled_by=logging_enabled
+    )
+
+    assert switch.configure.call_args.kwargs["state"] == "disabled"
+    logging_enabled.set(True)
+    assert switch.configure.call_args.kwargs["state"] == "normal"
+    logging_enabled.set(False)
+    assert switch.configure.call_args.kwargs["state"] == "disabled"
+    assert debug.get()
 
 
 def test_open_training_folder_without_enabling_logging(

@@ -931,7 +931,14 @@ class SettingsWindow:
         for row, key in enumerate(("diagnostic_logging", "diagnostic_debug"), start=3):
             setting = SETTINGS_BY_KEY[key]
             self._add_switch(
-                privacy, row, setting.label, self.setting_vars[key], setting.help_text
+                privacy,
+                row,
+                setting.label,
+                self.setting_vars[key],
+                setting.help_text,
+                enabled_by=self.diagnostic_logging_var
+                if key == "diagnostic_debug"
+                else None,
             )
         self._add_privacy_actions(
             privacy,
@@ -1329,22 +1336,48 @@ class SettingsWindow:
         text: str,
         variable: tk.BooleanVar,
         help_text: str = "",
+        *,
+        enabled_by: tk.BooleanVar | None = None,
     ) -> None:
         frame = ctk.CTkFrame(parent, fg_color="transparent")
         frame.grid(row=row, column=0, sticky="ew", padx=16, pady=10)
         frame.grid_columnconfigure(0, weight=1)
-        ctk.CTkSwitch(frame, text=text, variable=variable).grid(
-            row=0, column=0, sticky="w"
-        )
+        switch = ctk.CTkSwitch(frame, text=text, variable=variable)
+        switch.grid(row=0, column=0, sticky="w")
+        description = None
         if help_text:
-            ctk.CTkLabel(
+            description = ctk.CTkLabel(
                 frame,
                 text=help_text,
                 anchor="w",
                 justify="left",
                 text_color=("gray35", "gray70"),
                 wraplength=620,
-            ).grid(row=1, column=0, sticky="ew", pady=(4, 0))
+            )
+            description.grid(row=1, column=0, sticky="ew", pady=(4, 0))
+
+        if enabled_by is not None:
+            button = switch.cget("button_color")
+            progress = switch.cget("progress_color")
+            muted = switch.cget("text_color_disabled")
+
+            def sync_state(*_args: str) -> None:
+                enabled = enabled_by.get()
+                switch.configure(
+                    state="normal" if enabled else "disabled",
+                    button_color=button if enabled else muted,
+                    progress_color=progress if enabled else ("gray75", "gray35"),
+                )
+                if description is not None:
+                    description.configure(
+                        text_color=("gray35", "gray70") if enabled else muted
+                    )
+
+            sync_state()
+            trace = enabled_by.trace_add("write", sync_state)
+            frame.bind(
+                "<Destroy>", lambda _event: enabled_by.trace_remove("write", trace)
+            )
 
     def _add_number_row(
         self, parent: ctk.CTkScrollableFrame, row: int, setting: SettingMetadata

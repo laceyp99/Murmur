@@ -202,7 +202,11 @@ To troubleshoot background dictation, turn on **Enable diagnostic logging**
 under **Data Privacy**, save, and reproduce the problem. Diagnostics include
 startup, capture, transcription, fallback and clipboard outcomes.
 For per-segment timings, turn on **Include debug details** before reproducing the problem.
+Turning off diagnostic logging dims and disables this switch. Murmur remembers
+your debug preference for the next time you enable diagnostic logging.
 Both options default to off. Debug details apply to the file only.
+
+![Data Privacy with Include debug details disabled while diagnostic logging is off](images/data-privacy.png)
 
 Diagnostics use predefined messages and limited fields such as elapsed time
 and error categories. They exclude dictated text, vocabulary contents, audio
