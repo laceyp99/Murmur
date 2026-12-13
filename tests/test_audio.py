@@ -323,7 +323,7 @@ def test_prepare_failure_reports_fixed_on_demand_fallback(monkeypatch, capsys, f
     assert not recorder.prepare()
     expected = "Microphone readiness failed; microphone will open on demand."
     assert input_status.get_status().error == expected
-    assert capsys.readouterr().out.strip() == expected
+    assert capsys.readouterr().out.strip() == f"Warning: {expected}"
     assert input_status.get_status().active is None
     recorder.close()
 

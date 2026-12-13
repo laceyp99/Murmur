@@ -16,6 +16,7 @@ try:
 except (ImportError, OSError):
     sd = None
 
+from . import diagnostics
 from .config import Config, get_config
 from .input_devices import (
     input_backend,
@@ -99,7 +100,7 @@ class AudioRecorder:
         if not self._closed:
             message = "Microphone readiness failed; microphone will open on demand."
             input_status.set_error(message)
-            print(message)
+            diagnostics.warning(message)
 
     def close(self) -> None:
         """Permanently release this recorder, including its idle microphone."""
@@ -138,7 +139,10 @@ class AudioRecorder:
                         self.config.get("microphone", None), backend=sd
                     )
                 )
-            except Exception:
+            except Exception as exc:
+                diagnostics.debug(
+                    "Could not validate the idle microphone.", exception=exc
+                )
                 valid = False
             if not valid:
                 self._release_stream()
@@ -306,7 +310,10 @@ class AudioRecorder:
                     recording = self._recording
                 try:
                     active = stream.active
-                except Exception:
+                except Exception as exc:
+                    diagnostics.debug(
+                        "Could not check microphone activity.", exception=exc
+                    )
                     active = False
                 refresh_idle = not recording and input_backend.refresh_pending
             if not recording and (not active or refresh_idle):
@@ -394,6 +401,7 @@ class AudioRecorder:
                     input_backend.stream_closed()
                 except Exception as exc:
                     refresh_failed = True
+                    diagnostics.warning("Microphone refresh failed.", exception=exc)
                     input_status.set_error(f"Microphone refresh failed: {exc}")
         if not keep and not self._capture_error_reported and not refresh_failed:
             input_status.clear_active()
@@ -431,7 +439,10 @@ class AudioRecorder:
                 self._block_callback = None
                 error_handler = self._on_block_callback_error
             if should_report:
-                print("Audio block callback failed; disabling live callback.")
+                diagnostics.warning(
+                    "Audio block callback failed; disabling live callback.",
+                    exception=exc,
+                )
                 if error_handler is not None:
                     error_handler(exc)
             return False

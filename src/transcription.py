@@ -15,6 +15,7 @@ import torch
 import whisper
 from whisper.audio import SAMPLE_RATE as WHISPER_SAMPLE_RATE
 
+from . import diagnostics
 from .audio import AudioData
 from .cancellation import check_cancelled
 from .config import get_config
@@ -136,11 +137,11 @@ class Transcriber:
         if self._model is not None:
             return
 
-        print(f"Loading Whisper model '{self.config.model_name}' on {self._device}...")
+        diagnostics.info("Loading Whisper model.")
         model_name = self.config.model_name
         self._model = whisper.load_model(model_name, device=self._device)
         self._model_name = model_name
-        print("Model loaded successfully.")
+        diagnostics.info("Whisper model loaded successfully.")
 
     def transcribe(
         self, audio_data: AudioData, *, cancel_event: Event | None = None
@@ -226,7 +227,10 @@ class Transcriber:
                 cleanup_enabled=True,
                 cleanup_model=cleanup_model,
             )
-            print("Ollama post-processing failed; using local transcript cleanup.")
+            diagnostics.warning(
+                "Ollama post-processing failed; using local transcript cleanup.",
+                exception=exc,
+            )
             return FinalTranscript(cleaned_text, cleaned_text, "failed", cleanup_model)
         check_cancelled(cancel_event)
         return FinalTranscript(result.text, cleaned_text, result.status, cleanup_model)
@@ -256,8 +260,8 @@ class Transcriber:
                     user_vocab=load_user_vocab(),
                     speaker_names=self.config.speaker_names,
                 )
-            except Exception:
-                print("Warning: Ollama post-processor unavailable.")
+            except Exception as exc:
+                diagnostics.warning("Ollama post-processor unavailable.", exception=exc)
                 self._llm_post_processor = None
 
             return self._llm_post_processor
@@ -278,7 +282,7 @@ class Transcriber:
         try:
             return bool(client.warm())
         except Exception as exc:
-            print(f"Warning: Ollama model warmup failed: {exc}")
+            diagnostics.warning("Ollama model warmup failed.", exception=exc)
             return False
 
     def transcribe_segments(
@@ -313,9 +317,11 @@ class Transcriber:
             segment_results.append(segment_result)
 
             if debug:
-                print(
-                    f"Segment {index}: {segment_result.duration:.2f}s "
-                    f"transcribed in {segment_result.processing_time:.2f}s"
+                diagnostics.debug(
+                    "Segment transcribed.",
+                    segment_id=index,
+                    duration_s=segment_result.duration,
+                    elapsed_s=segment_result.processing_time,
                 )
 
         final = self.finalize_segment_texts(

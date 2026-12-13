@@ -54,6 +54,21 @@ def test_data_logger_writes_ollama_cleanup_pair(monkeypatch, tmp_path):
     assert (tmp_path / "audio" / entry["audio_file"]).is_file()
 
 
+def test_training_write_failure_omits_private_data(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(logger_module, "get_config", lambda: FakeConfig())
+    data_logger = DataLogger(log_dir=tmp_path)
+
+    def fail(path, audio):
+        raise OSError(f"private audio at {path}")
+
+    monkeypatch.setattr(data_logger, "_save_wav", fail)
+    assert data_logger.log(make_audio_data(), "private dictation") is None
+    output = capsys.readouterr().out
+    assert "Failed to save training data. exception=OSError" in output
+    assert "private" not in output
+    assert str(tmp_path) not in output
+
+
 def test_data_logger_omits_cleanup_labels_when_ollama_off(monkeypatch, tmp_path):
     monkeypatch.setattr(logger_module, "get_config", lambda: FakeConfig())
     data_logger = DataLogger(log_dir=tmp_path)

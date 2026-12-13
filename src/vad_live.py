@@ -3,10 +3,11 @@ from __future__ import annotations
 import threading
 from collections import deque
 from queue import Empty, Queue
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, LiteralString
 
 import numpy as np
 
+from . import diagnostics
 from .vad_audio import float32_to_pcm16
 from .vad_config import SUPPORTED_VAD_SAMPLE_RATES, VADSettings
 from .vad_segmenter import _create_vad
@@ -292,13 +293,11 @@ class LiveVADSegmentationWorker:
             try:
                 self.on_segment(self._pending_segment)
             except Exception as exc:
-                message = (
-                    "Live VAD segment callback failed with "
-                    f"{type(exc).__name__}. Live segmentation disabled."
-                )
                 self._pending_segment = None
                 self._pending_gap_frames = []
-                self._disable_after_degradation(message)
+                self._disable_after_degradation(
+                    "Live VAD segment callback failed. Live segmentation disabled.", exc
+                )
                 return
 
         self._pending_segment = None
@@ -337,21 +336,22 @@ class LiveVADSegmentationWorker:
         for frame in overflow_frames[-self.start_padding_frames :]:
             self._pre_speech_frames.append(frame)
 
-    def _disable_after_degradation(self, message: str) -> None:
+    def _disable_after_degradation(
+        self, message: LiteralString, exc: Exception
+    ) -> None:
         should_notify = self._record_degradation(message)
         self._running = False
         self._clear_pending_audio_state()
         self._discard_queued_audio_blocks()
 
         if should_notify:
+            diagnostics.warning(message, exception=exc)
             self._invoke_worker_degraded(message)
 
     def _disable_after_worker_exception(self, exc: Exception) -> None:
-        message = (
-            "Live VAD worker failed with "
-            f"{type(exc).__name__}. Live segmentation disabled."
+        self._disable_after_degradation(
+            "Live VAD worker failed. Live segmentation disabled.", exc
         )
-        self._disable_after_degradation(message)
 
     def _record_degradation(self, message: str) -> bool:
         with self._state_lock:
@@ -361,9 +361,6 @@ class LiveVADSegmentationWorker:
             if should_notify:
                 self._degraded_notified = True
 
-        if should_notify:
-            print(f"Warning: {message}")
-
         return should_notify
 
     def _invoke_worker_degraded(self, message: str) -> None:
@@ -372,8 +369,8 @@ class LiveVADSegmentationWorker:
 
         try:
             self.on_worker_degraded(message)
-        except Exception:
-            print("Live VAD degradation callback failed.")
+        except Exception as exc:
+            diagnostics.warning("Live VAD degradation callback failed.", exception=exc)
 
     def _clear_pending_audio_state(self) -> None:
         self._pending_block = np.array([], dtype=np.float32)

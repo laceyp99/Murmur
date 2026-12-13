@@ -102,7 +102,18 @@ line-length = 88
 line-ending = "lf"
 
 [tool.ruff.lint]
-select = ["A", "ASYNC", "B", "C4", "C90", "DTZ", "E4", "E7", "E9", "ERA", "F", "FLY", "FURB", "I", "ISC", "N", "NPY", "PERF", "PGH", "PIE", "PLE", "PT", "PTH", "RET", "RSE", "RUF", "S110", "S112", "SIM", "T10", "TC", "UP", "W605"]
+select = ["A", "ASYNC", "B", "C4", "C90", "DTZ", "E4", "E7", "E9", "ERA", "F", "FLY", "FURB", "G", "I", "ISC", "LOG", "N", "NPY", "PERF", "PGH", "PIE", "PLE", "PT", "PTH", "RET", "RSE", "RUF", "S110", "S112", "SIM", "T10", "T20", "TC", "TID251", "UP", "W605"]
+
+logger-objects = ["src.diagnostics"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"logging".msg = "Use src.diagnostics for privacy-safe runtime output."
+
+[tool.ruff.lint.per-file-ignores]
+"src/diagnostics.py" = ["TID251"]
+"tests/**/*.py" = ["T20", "TID251"]
+"tools/**/*.py" = ["T20", "TID251"]
+".github/scripts/**/*.py" = ["T20", "TID251"]
 
 [tool.ruff.lint.mccabe]
 # 15 leaves room for the longest scenario tests in tests/test_main.py.

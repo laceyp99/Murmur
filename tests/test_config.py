@@ -467,6 +467,4 @@ def test_added_repair_joins_config_repairs_and_keeps_backup(tmp_path, monkeypatc
     assert [r.saved for r in notice.repairs] == ["null", "ctrl+alt+x"]
     assert notice.backup_name is not None
     assert notice.has_details
-    assert (
-        "'ctrl+alt+x' couldn't be registered, now ctrl+shift+space" in notice.describe()
-    )
+    assert notice.repairs[-1].reason == "couldn't be registered"

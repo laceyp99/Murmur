@@ -6,6 +6,7 @@ import json
 import sys
 from pathlib import Path
 
+from . import diagnostics
 from .config import get_app_data_dir
 
 DEFAULT_USER_VOCAB_PATH = Path(__file__).resolve().parents[1] / "user_vocab.json"
@@ -31,12 +32,12 @@ def load_user_vocab(path: Path | None = None) -> list[str]:
 
     try:
         raw_data = json.loads(vocab_path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError) as exc:
-        print(f"Warning: Failed to load user vocabulary from '{vocab_path}': {exc}")
+    except (json.JSONDecodeError, UnicodeDecodeError, OSError) as exc:
+        diagnostics.warning("Failed to load user vocabulary.", exception=exc)
         return []
 
     if not isinstance(raw_data, list):
-        print(f"Warning: User vocabulary file '{vocab_path}' must contain a JSON list.")
+        diagnostics.warning("User vocabulary file must contain a JSON list.")
         return []
 
     lines: list[str] = []
@@ -44,9 +45,9 @@ def load_user_vocab(path: Path | None = None) -> list[str]:
         category = entry.get("category") if isinstance(entry, dict) else None
         text = entry.get("text") if isinstance(entry, dict) else None
         if not isinstance(category, str) or not isinstance(text, str):
-            print(
-                f"Warning: Skipping user vocabulary entry {index} in "
-                f"'{vocab_path}': expected string 'category' and 'text'."
+            diagnostics.warning(
+                "Skipping user vocabulary entry. Expected string 'category' and 'text'.",
+                entry_index=index,
             )
             continue
         lines.append(f"{category}: {text}")

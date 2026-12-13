@@ -13,6 +13,7 @@ free of imports from the rest of murmur so that stays easy to verify.
 import enum
 import threading
 from collections.abc import Callable
+from typing import LiteralString
 
 import velopack
 
@@ -41,6 +42,7 @@ def _manager() -> velopack.UpdateManager | None:
         # hosted service instead of GitHub.
         return velopack.UpdateManager(velopack.GithubSource(RELEASES_REPO_URL))
     except Exception:
+        # Expected for source checkouts and manually copied builds.
         return None
 
 
@@ -68,7 +70,10 @@ def set_ready_listener(listener: Callable[[], None] | None) -> None:
         _ready_listener = listener
 
 
-def start_check() -> bool:
+_FailureHandler = Callable[[LiteralString, Exception], None]
+
+
+def start_check(on_failure: _FailureHandler | None = None) -> bool:
     """Check and download in the background; return False if one cannot start.
 
     Network or feed errors end in FAILED, so callers can treat them as
@@ -84,12 +89,15 @@ def start_check() -> bool:
     with _lock:
         _state = UpdateState.CHECKING
     threading.Thread(
-        target=_check_and_download, name="murmur-update", daemon=True
+        target=_check_and_download,
+        args=(on_failure,),
+        name="murmur-update",
+        daemon=True,
     ).start()
     return True
 
 
-def _check_and_download() -> None:
+def _check_and_download(on_failure: _FailureHandler | None) -> None:
     global _state, _pending
     listener = None
     try:
@@ -102,14 +110,16 @@ def _check_and_download() -> None:
             _state = UpdateState.READY if info is not None else UpdateState.UP_TO_DATE
             listener = _ready_listener if info is not None else None
     except Exception as exc:
-        print(f"Update check failed ({type(exc).__name__}).")
         with _lock:
             _state = UpdateState.FAILED
+        if on_failure is not None:
+            on_failure("Update check failed.", exc)
     if listener is not None:
         try:
             listener()
         except Exception as exc:
-            print(f"Update ready notification failed ({type(exc).__name__}).")
+            if on_failure is not None:
+                on_failure("Update ready notification failed.", exc)
 
 
 def schedule_update(info: velopack.UpdateInfo) -> None:

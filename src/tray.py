@@ -2,12 +2,11 @@
 System tray management for murmur.
 """
 
-import sys
 import threading
 
 from PIL import Image
 
-from . import updater
+from . import diagnostics, updater
 from .assets import get_logo_path
 from .config import get_config
 
@@ -45,7 +44,7 @@ class TrayManager:
                 # Resize for tray (usually 16x16 or 32x32, but Pillow handles scaling)
                 return image.resize((64, 64), Image.Resampling.LANCZOS)
             except Exception as e:
-                print(f"Error loading tray icon: {e}")
+                diagnostics.warning("Failed to load tray icon.", exception=e)
 
         # Fallback: Create a simple colored square if no image found
         return Image.new("RGB", (64, 64), color=(73, 109, 137))
@@ -82,7 +81,7 @@ class TrayManager:
         try:
             return bool(self.can_update_callback and self.can_update_callback())
         except Exception as exc:
-            print(f"Tray update status unavailable ({type(exc).__name__}).")
+            diagnostics.warning("Tray update status unavailable.", exception=exc)
             return False
 
     def _on_update(self, icon, item):
@@ -90,7 +89,7 @@ class TrayManager:
         try:
             restarting = self.on_update_callback()  # ty: ignore[not-callable]
         except Exception as exc:
-            print(f"Tray update failed ({type(exc).__name__}).", file=sys.stderr)
+            diagnostics.warning("Tray update failed.", exception=exc)
             return
         if restarting:
             icon.stop()
@@ -103,10 +102,7 @@ class TrayManager:
                 and self.get_cancel_session_callback() is not None
             )
         except Exception as exc:
-            print(
-                f"Tray cancellation status unavailable ({type(exc).__name__}).",
-                file=sys.stderr,
-            )
+            diagnostics.warning("Tray cancellation status unavailable.", exception=exc)
             return False
 
     def _on_cancel(self, icon=None, item=None):
@@ -119,13 +115,13 @@ class TrayManager:
                     target=self._run_cancel, args=(session,), daemon=True
                 ).start()
         except Exception as exc:
-            print(f"Tray cancellation failed ({type(exc).__name__}).", file=sys.stderr)
+            diagnostics.warning("Tray cancellation failed.", exception=exc)
 
     def _run_cancel(self, session):
         try:
             self.on_cancel_callback(session)  # ty: ignore[not-callable]
         except Exception as exc:
-            print(f"Tray cancellation failed ({type(exc).__name__}).", file=sys.stderr)
+            diagnostics.warning("Tray cancellation failed.", exception=exc)
 
     def run(self):
         """Start the system tray icon loop."""
@@ -135,7 +131,7 @@ class TrayManager:
             import pystray
             from pystray import MenuItem
         except Exception as exc:
-            print(f"Tray unavailable: {exc}")
+            diagnostics.warning("Tray unavailable.", exception=exc)
             self.icon = None
             return
 
@@ -161,7 +157,7 @@ class TrayManager:
             self.icon = pystray.Icon("murmur", self._create_image(), "murmur", menu)
             self.icon.run(setup=self._on_ready)
         except Exception as exc:
-            print(f"Tray unavailable: {exc}")
+            diagnostics.warning("Tray unavailable.", exception=exc)
             self.icon = None
 
     def _on_ready(self, icon):

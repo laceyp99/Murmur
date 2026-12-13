@@ -310,7 +310,7 @@ def _run_overlay_cancel(callback, session):
     try:
         callback(session)
     except Exception as exc:
-        print(f"Overlay cancellation failed ({type(exc).__name__}).", file=sys.stderr)
+        diagnostics.warning("Overlay cancellation failed.", exception=exc)
 
 
 def _drain_settings_requests():
@@ -323,17 +323,13 @@ def _drain_settings_requests():
 
 
 def _report_settings_ui_failure(exc):
-    message = f"Failed to open settings: {exc}"
-    print(message, file=sys.stderr)
+    diagnostics.error("Failed to open settings.", exception=exc)
     callback = _settings_failure_callback
     if callback is not None:
         try:
             callback()
         except Exception as exc:
-            print(
-                f"Settings failure report failed ({type(exc).__name__}).",
-                file=sys.stderr,
-            )
+            diagnostics.warning("Settings failure report failed.", exception=exc)
 
 
 def _report_overlay_unavailable(exc):
@@ -343,10 +339,7 @@ def _report_overlay_unavailable(exc):
     if _overlay_unavailable:
         return
     _overlay_unavailable = True
-    print(
-        f"Recording overlay unavailable ({type(exc).__name__}).",
-        file=sys.stderr,
-    )
+    diagnostics.warning("Recording overlay unavailable.", exception=exc)
 
 
 def _foreground_window():
@@ -598,6 +591,9 @@ def _run_settings_ui(return_focus=False):
 
                     _process_ui_request(request, service, overlay)
             except Exception as exc:
+                diagnostics.warning(
+                    "Failed to process settings request.", exception=exc
+                )
                 messagebox.showerror(
                     _APP_DISPLAY_NAME, f"Failed to open settings: {exc}"
                 )
@@ -699,7 +695,8 @@ class SettingsWindow:
                 ctk.CTkLabel(header, text="", image=self._logo_image).grid(
                     row=0, column=0, sticky="w", padx=(0, 10)
                 )
-            except Exception:
+            except Exception as exc:
+                diagnostics.debug("Settings logo unavailable.", exception=exc)
                 self._logo_image = None
 
         ctk.CTkLabel(
@@ -1192,13 +1189,15 @@ class SettingsWindow:
             try:
                 input_backend.request_refresh()
             except Exception as exc:
+                diagnostics.warning("Microphone refresh failed.", exception=exc)
                 refresh_failed = True
                 input_status.set_error(f"Microphone refresh failed: {exc}")
         self._microphone_generation = input_backend.generation
         self._microphone_choices = {"System default": None}
         try:
             devices = list_input_devices()
-        except Exception:
+        except Exception as exc:
+            diagnostics.warning("Microphone list unavailable.", exception=exc)
             devices = []
         duplicate_keys = {
             (device.name, device.hostapi)
@@ -1270,7 +1269,8 @@ class SettingsWindow:
                 using = f"Will use: {selection.device.label}"
                 if selection.reason not in ("preferred", "system_default"):
                     using += " (fallback)"
-            except Exception:
+            except Exception as exc:
+                diagnostics.debug("Microphone selection unavailable.", exception=exc)
                 using = "No microphone is available."
         self.microphone_status.configure(
             text=f"Preferred: {preferred}\n{using}{pending}"
@@ -1506,7 +1506,9 @@ class SettingsWindow:
         self._render_update_state()
 
     def _check_for_updates(self):
-        updater.start_check()
+        updater.start_check(
+            lambda message, exc: diagnostics.warning(message, exception=exc)
+        )
         self._render_update_state()
 
     def _render_update_state(self):
@@ -1590,6 +1592,7 @@ class SettingsWindow:
                         write_statistics_csv(path, rows)
                 results.put((token, operation, result, None))
             except Exception as exc:
+                diagnostics.warning("Statistics operation failed.", exception=exc)
                 results.put((token, operation, None, exc))
 
         threading.Thread(target=work, daemon=True).start()
@@ -1734,6 +1737,7 @@ class SettingsWindow:
         try:
             removed_files = self.logger.purge_all()
         except Exception as exc:
+            diagnostics.warning("Failed to delete training data.", exception=exc)
             messagebox.showerror(
                 _APP_DISPLAY_NAME,
                 f"Failed to delete training data: {exc}",
@@ -1780,7 +1784,10 @@ class SettingsWindow:
         if "enable_statistics" in updated_values:
             try:
                 get_usage_stats().set_enabled(updated_values["enable_statistics"])
-            except Exception:
+            except Exception as exc:
+                diagnostics.warning(
+                    "Failed to update statistics collection.", exception=exc
+                )
                 messagebox.showwarning(
                     _APP_DISPLAY_NAME,
                     "Settings saved, but statistics collection could not be updated. "

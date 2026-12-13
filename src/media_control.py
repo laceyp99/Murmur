@@ -7,6 +7,8 @@ import asyncio
 import threading
 from importlib.util import find_spec
 
+from . import diagnostics
+
 # Measured calls finish in under 50 ms, even with Whisper busy on the CPU.
 # Stop resumes beside finalization, but a hung call still delays the next
 # recording and Exit; keep this short while leaving wide headroom.
@@ -40,9 +42,9 @@ class MediaController:
         try:
             self._available = find_spec("winrt.windows.media.control") is not None
             if not self._available:
-                print("[MediaControl] WinRT not available")
+                diagnostics.debug("Media control: WinRT not available.")
         except Exception as e:
-            print(f"[MediaControl] WinRT not available: {e}")
+            diagnostics.warning("Media control: WinRT not available.", exception=e)
             self._available = False
 
         return self._available
@@ -75,10 +77,10 @@ class MediaController:
             return future.result(timeout=self._timeout)
         except TimeoutError:
             future.cancel()
-            print("[MediaControl] Operation timed out")
+            diagnostics.warning("Media operation timed out.", duration_s=self._timeout)
             return None
         except Exception as e:
-            print(f"[MediaControl] Operation failed: {e}")
+            diagnostics.warning("Media control: Operation failed.", exception=e)
             return None
 
     async def _is_media_playing_async(self) -> bool:
@@ -99,24 +101,26 @@ class MediaController:
             # Get a fresh manager each time to avoid stale state
             manager = await MediaManager.request_async()
             if manager is None:
-                print("[MediaControl] Manager is None")
+                diagnostics.debug("Media control: Session manager unavailable.")
                 return False
 
             session = manager.get_current_session()
             if session is None:
-                print("[MediaControl] No active media session")
+                diagnostics.debug("Media control: No active media session.")
                 return False
 
             playback_info = session.get_playback_info()
             if playback_info is None:
-                print("[MediaControl] No playback info available")
+                diagnostics.debug("Media control: No playback info available.")
                 return False
 
             status = playback_info.playback_status
             return status == PlaybackStatus.PLAYING
 
         except Exception as e:
-            print(f"[MediaControl] Error checking playback status: {e}")
+            diagnostics.warning(
+                "Media control: Error checking playback status.", exception=e
+            )
             return False
 
     async def _pause_async(self) -> str | None:
@@ -133,12 +137,12 @@ class MediaController:
         try:
             manager = await MediaManager.request_async()
             if manager is None:
-                print("[MediaControl] Manager is None")
+                diagnostics.debug("Media control: Session manager unavailable.")
                 return None
 
             session = manager.get_current_session()
             if session is None:
-                print("[MediaControl] No session to pause")
+                diagnostics.debug("Media control: No session to pause.")
                 return None
 
             source_id = session.source_app_user_model_id
@@ -147,7 +151,7 @@ class MediaController:
             return source_id
 
         except Exception as e:
-            print(f"[MediaControl] Error pausing: {e}")
+            diagnostics.warning("Media control: Error pausing.", exception=e)
             return None
 
     async def _play_async(self, source_id: str) -> bool:
@@ -172,7 +176,7 @@ class MediaController:
         try:
             manager = await MediaManager.request_async()
             if manager is None:
-                print("[MediaControl] Manager is None")
+                diagnostics.debug("Media control: Session manager unavailable.")
                 return False
 
             current = manager.get_current_session()
@@ -180,7 +184,9 @@ class MediaController:
             sessions.extend(manager.get_sessions())
             matches = [s for s in sessions if s.source_app_user_model_id == source_id]
             if not matches:
-                print("[MediaControl] Paused session is no longer available")
+                diagnostics.debug(
+                    "Media control: Paused session is no longer available."
+                )
                 return True
 
             def is_paused(session) -> bool:
@@ -192,11 +198,11 @@ class MediaController:
 
             target = next((s for s in matches if is_paused(s)), matches[0])
             result = await target.try_play_async()
-            print(f"[MediaControl] Play result: {result}")
+            diagnostics.debug("Media resume attempted.", success=result)
             return result
 
         except Exception as e:
-            print(f"[MediaControl] Error playing: {e}")
+            diagnostics.warning("Media control: Error playing.", exception=e)
             return False
 
     def is_media_playing(self) -> bool:
@@ -213,7 +219,7 @@ class MediaController:
             result = self._run_async(self._is_media_playing_async)
             return result if result is not None else False
         except Exception as e:
-            print(f"[MediaControl] Exception in is_media_playing: {e}")
+            diagnostics.warning("Media control: Playback check failed.", exception=e)
             return False
 
     def pause(self) -> str | None:
@@ -229,7 +235,7 @@ class MediaController:
         try:
             return self._run_async(self._pause_async)
         except Exception as e:
-            print(f"[MediaControl] Exception in pause: {e}")
+            diagnostics.warning("Media control: Pause failed.", exception=e)
             return None
 
     def play(self, source_id: str) -> bool:
@@ -246,7 +252,7 @@ class MediaController:
             result = self._run_async(lambda: self._play_async(source_id))
             return result if result is not None else False
         except Exception as e:
-            print(f"[MediaControl] Exception in play: {e}")
+            diagnostics.warning("Media control: Resume failed.", exception=e)
             return False
 
 

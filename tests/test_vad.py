@@ -428,8 +428,7 @@ def test_live_worker_degrades_once_after_segment_callback_failure(capsys):
 
     assert worker.is_degraded() is True
     assert worker.get_last_error() == (
-        "Live VAD segment callback failed with RuntimeError. "
-        "Live segmentation disabled."
+        "Live VAD segment callback failed. Live segmentation disabled."
     )
     assert degraded_messages == [worker.get_last_error()]
     assert worker._running is False
@@ -480,7 +479,7 @@ def test_live_worker_degrades_once_after_internal_worker_failure(capsys):
 
     assert worker.is_degraded() is True
     assert worker.get_last_error() == (
-        "Live VAD worker failed with RuntimeError. Live segmentation disabled."
+        "Live VAD worker failed. Live segmentation disabled."
     )
     assert degraded_messages == [worker.get_last_error()]
     assert worker._running is False

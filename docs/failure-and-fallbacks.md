@@ -91,8 +91,8 @@ chances to produce useful text:
 ## Clipboard And Logging Outcomes
 
 Finalization can still succeed even if clipboard copy fails. In that case,
-murmur reports the copy failure in the console and the optional recording
-overlay. The logger runs after the clipboard attempt, so
+murmur reports the copy failure in the console, any enabled diagnostic file
+and the optional recording overlay. The training logger runs after the clipboard attempt, so
 if training data logging is enabled and the log write succeeds, the transcript
 and source audio are still saved locally in the opt-in training-data area.
 
@@ -130,10 +130,10 @@ counts as a failed session; a no-frame stop without a capture error is no-speech
 Abruptly abandoned sessions are interrupted, while intentional cancellation is
 cancelled. These outcomes follow the existing session and delivery ownership.
 
-Runtime logs should avoid printing dictated transcript contents. The live path
-currently logs operational details such as segment IDs, durations, latency, and
-text length. That preserves debuggability without exposing private dictated
-text in normal console output.
+The live path reports segment counts and latency summaries. Opt-in debug
+details include per-segment timings and IDs. Both levels exclude transcript
+text, vocabulary and raw exception details. See
+[Diagnostic logs](settings-and-privacy.md#diagnostic-logs) for storage and deletion.
 
 ## Implementation Map
 

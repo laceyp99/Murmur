@@ -145,7 +145,7 @@ def test_unregister_removes_only_owned_hooks(hotkey_events):
     remove_unrelated()
 
 
-def test_failed_registration_removes_partial_hooks(hotkey_events, monkeypatch):
+def test_failed_registration_removes_partial_hooks(hotkey_events, monkeypatch, capsys):
     manager, _, _, listener = hotkey_events
     manager.unregister()
 
@@ -154,7 +154,9 @@ def test_failed_registration_removes_partial_hooks(hotkey_events, monkeypatch):
 
     monkeypatch.setattr(keyboard, "add_hotkey", fail)
     assert not manager.register()
-    assert manager.get_last_registration_error() == "hook unavailable"
+    output = capsys.readouterr().out
+    assert "Failed to register hotkey." in output
+    assert "hook unavailable" not in output
     assert not manager.is_registered()
     assert not any(listener.blocking_keys.values())
 
