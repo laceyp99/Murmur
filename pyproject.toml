@@ -114,8 +114,6 @@ logger-objects = ["src.diagnostics"]
 [tool.ruff.lint.per-file-ignores]
 "src/diagnostics.py" = ["TID251"]
 "tests/**/*.py" = ["ANN", "T20", "TID251"]
-# Temporary exceptions removed as each module is annotated.
-"src/settings_gui.py" = ["ANN"]
 "tools/**/*.py" = ["T20", "TID251"]
 ".github/scripts/**/*.py" = ["T20", "TID251"]
 

@@ -1,5 +1,7 @@
 """Settings GUI for murmur using customtkinter."""
 
+from __future__ import annotations
+
 import contextlib
 import ctypes
 import math
@@ -12,7 +14,7 @@ import weakref
 from ctypes import wintypes
 from datetime import datetime
 from tkinter import filedialog, messagebox
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, TypedDict
 
 import customtkinter as ctk
 from PIL import Image
@@ -51,6 +53,14 @@ from .windows_identity import (
     configure_windows_app_identity as _configure_windows_app_identity,
 )
 
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable
+    from pathlib import Path
+    from types import EllipsisType
+
+    from .llm_postprocess import OllamaConnectionCheck
+    from .settings_schema import SettingMetadata
+
 _UPDATE_BUTTON_TEXT = "↻ Check for updates"
 _UPDATE_STATUS = {
     updater.UpdateState.UNAVAILABLE: "Updates require the installed version",
@@ -62,7 +72,7 @@ _UPDATE_STATUS = {
 }
 
 
-def _update_view(state):
+def _update_view(state: updater.UpdateState) -> tuple[bool, str]:
     """Return (button enabled, status text) for an updater state."""
     enabled = state in (
         updater.UpdateState.IDLE,
@@ -72,7 +82,7 @@ def _update_view(state):
     return enabled, _UPDATE_STATUS[state]
 
 
-def _format_bytes(size_bytes):
+def _format_bytes(size_bytes: int) -> str:
     if size_bytes < 1024:
         return f"{size_bytes} B"
     if size_bytes < 1024 * 1024:
@@ -120,24 +130,22 @@ class _MonitorInfo(ctypes.Structure):
     ]
 
 
-def _settings_window_dimensions(work_size, decoration_size, scaling):
+def _settings_window_dimensions(
+    work_size: tuple[int, int], decoration_size: tuple[int, int], scaling: float
+) -> tuple[tuple[int, int], tuple[int, int]]:
     """Cap logical client dimensions to the available physical work area."""
-    available = tuple(
+    max_width, max_height = (
         max(1, math.floor((work - decoration - 16) / scaling))
         for work, decoration in zip(work_size, decoration_size, strict=True)
     )
-    default = tuple(map(int, _SETTINGS_WINDOW_GEOMETRY.split("x")))
-    size = tuple(
-        min(wanted, limit) for wanted, limit in zip(default, available, strict=True)
-    )
-    minimum = tuple(
-        min(wanted, limit)
-        for wanted, limit in zip(_SETTINGS_WINDOW_MIN_SIZE, available, strict=True)
-    )
+    width, height = map(int, _SETTINGS_WINDOW_GEOMETRY.split("x"))
+    min_width, min_height = _SETTINGS_WINDOW_MIN_SIZE
+    size = min(width, max_width), min(height, max_height)
+    minimum = min(min_width, max_width), min(min_height, max_height)
     return size, minimum
 
 
-def _fit_settings_window(window):
+def _fit_settings_window(window: tk.Tk | tk.Toplevel) -> None:
     """Fit a newly laid-out Windows settings window to its monitor's work area."""
     if sys.platform != "win32":
         return
@@ -211,10 +219,12 @@ def _fit_settings_window(window):
         return
 
 
-def _restart_compare_value(value, setting):
+def _restart_compare_value(value: object, setting: SettingMetadata) -> object:
     """Coerce without clamping so restart warnings catch clamped or repaired saves."""
     if setting.control == "number":
         try:
+            if not isinstance(value, (str, int, float)):
+                return _INVALID_RESTART_COMPARE_VALUE
             return round(float(value))
         except (TypeError, ValueError, OverflowError):
             return _INVALID_RESTART_COMPARE_VALUE
@@ -223,7 +233,7 @@ def _restart_compare_value(value, setting):
     return normalize_value(value, setting)
 
 
-def _is_whisper_language(lang):
+def _is_whisper_language(lang: str) -> bool:
     """Return whether lang is a Whisper language code or name, ignoring case."""
     from whisper.tokenizer import LANGUAGES
 
@@ -233,7 +243,7 @@ def _is_whisper_language(lang):
     return lang.lower() in valid_languages
 
 
-def _slider_number_of_steps(setting):
+def _slider_number_of_steps(setting: SettingMetadata) -> int | None:
     if (
         setting.step is None
         or setting.min_value is None
@@ -247,11 +257,11 @@ def _slider_number_of_steps(setting):
 class _SettingsWindowService:
     """Own the single CustomTk root and focus or create one settings window."""
 
-    def __init__(self, master):
+    def __init__(self, master: ctk.CTk) -> None:
         self.master = master
-        self.window = None
+        self.window: SettingsWindow | None = None
 
-    def show(self):
+    def show(self) -> None:
         if self.window is not None and self.window.is_open():
             self.window.focus()
             return
@@ -259,7 +269,7 @@ class _SettingsWindowService:
         self.window = SettingsWindow(master=self.master, on_close=self._clear_window)
         self.window.focus()
 
-    def _clear_window(self, window):
+    def _clear_window(self, window: SettingsWindow) -> None:
         if self.window is window:
             self.window = None
 
@@ -270,9 +280,12 @@ _OVERLAY_REQUEST = "overlay"
 _CLOSE_OVERLAY_REQUEST = "overlay_close"
 _FOCUS_RECHECK_MS = 250
 
-_settings_requests = queue.Queue()
+type _UIRequest = (
+    Literal["show", "overlay_close"] | tuple[Literal["overlay"], str, int | None, str]
+)
+_settings_requests: queue.Queue[_UIRequest] = queue.Queue()
 _ollama_connection_test_results = queue.Queue()
-_settings_thread = None
+_settings_thread: threading.Thread | None = None
 _settings_thread_lock = threading.Lock()
 _overlay_unavailable = False
 # Startup notice banner colors as (light, dark) pairs.
@@ -282,23 +295,23 @@ _NOTICE_ACCENT = ("#704400", "#FFD27F")
 _NOTICE_TEXT = ("#5D431B", "#F1D8AA")
 _NOTICE_HOVER = ("#F0DCA9", "#57421E")
 
-_overlay_cancel_callback = None
-_settings_failure_callback = None
+_overlay_cancel_callback: Callable[[int | None], None] | None = None
+_settings_failure_callback: Callable[[], None] | None = None
 
 
-def set_overlay_cancel_callback(callback):
+def set_overlay_cancel_callback(callback: Callable[[int | None], None] | None) -> None:
     """Register cancellation without creating the UI or capturing an old callback."""
     global _overlay_cancel_callback
     _overlay_cancel_callback = callback
 
 
-def set_settings_failure_callback(callback):
+def set_settings_failure_callback(callback: Callable[[], None] | None) -> None:
     """Register how the app reports that the Settings UI could not start."""
     global _settings_failure_callback
     _settings_failure_callback = callback
 
 
-def _dispatch_overlay_cancel(session):
+def _dispatch_overlay_cancel(session: int | None) -> None:
     callback = _overlay_cancel_callback
     if callback is not None:
         threading.Thread(
@@ -306,14 +319,16 @@ def _dispatch_overlay_cancel(session):
         ).start()
 
 
-def _run_overlay_cancel(callback, session):
+def _run_overlay_cancel(
+    callback: Callable[[int | None], None], session: int | None
+) -> None:
     try:
         callback(session)
     except Exception as exc:
         diagnostics.warning("Overlay cancellation failed.", exception=exc)
 
 
-def _drain_settings_requests():
+def _drain_settings_requests() -> list[_UIRequest]:
     drained = []
     while True:
         try:
@@ -322,7 +337,7 @@ def _drain_settings_requests():
             return drained
 
 
-def _report_settings_ui_failure(exc):
+def _report_settings_ui_failure(exc: Exception) -> None:
     diagnostics.error("Failed to open settings.", exception=exc)
     callback = _settings_failure_callback
     if callback is not None:
@@ -332,7 +347,7 @@ def _report_settings_ui_failure(exc):
             diagnostics.warning("Settings failure report failed.", exception=exc)
 
 
-def _report_overlay_unavailable(exc):
+def _report_overlay_unavailable(exc: Exception) -> None:
     """Disable overlay requests after the UI thread cannot start for them."""
     global _overlay_unavailable
 
@@ -342,7 +357,7 @@ def _report_overlay_unavailable(exc):
     diagnostics.warning("Recording overlay unavailable.", exception=exc)
 
 
-def _foreground_window():
+def _foreground_window() -> int | None:
     if sys.platform != "win32":
         return None
     try:
@@ -353,7 +368,7 @@ def _foreground_window():
         return None
 
 
-def _return_foreground(previous, root):
+def _return_foreground(previous: int | None, root: tk.Tk) -> None:
     """Give focus back if creating the hidden root activated it.
 
     CustomTkinter briefly maps a new root on Windows. Without this, starting the
@@ -377,7 +392,9 @@ def _return_foreground(previous, root):
         return
 
 
-def _process_ui_request(request, service, overlay):
+def _process_ui_request(
+    request: _UIRequest, service: _SettingsWindowService, overlay: RecordingOverlay
+) -> None:
     if request == _SHOW_SETTINGS_REQUEST:
         service.show()
     elif request == _CLOSE_OVERLAY_REQUEST:
@@ -386,22 +403,28 @@ def _process_ui_request(request, service, overlay):
         overlay.request(*request[1:])
 
 
-def _configure_customtkinter():
+def _configure_customtkinter() -> None:
     ctk.set_appearance_mode("system")
     ctk.set_default_color_theme("blue")
 
 
-def _apply_window_icon(window):
+class _WindowIcon(TypedDict):
+    tk: list[tk.PhotoImage]
+    native: list[int]
+    class_before: list[int | None]
+
+
+def _apply_window_icon(window: tk.Tk | tk.Toplevel) -> _WindowIcon | None:
     icon_path = get_app_icon_path()
     logo_path = get_logo_path()
     if icon_path is None and logo_path is None:
         return None
 
-    icon_images = []
-    native_icons = None
-    class_icons_before = []
+    icon_images: list[tk.PhotoImage] = []
+    native_icons: list[int] | None = None
+    class_icons_before: list[int | None] = []
 
-    def apply_once():
+    def apply_once() -> None:
         nonlocal native_icons
 
         if icon_path is not None:
@@ -439,7 +462,7 @@ def _apply_window_icon(window):
     }
 
 
-def _class_icon_handles(user32, hwnd):
+def _class_icon_handles(user32: ctypes.WinDLL, hwnd: int) -> list[int | None] | None:
     """Read the shared class icon handles before temporarily replacing them."""
     get_class_long = getattr(user32, "GetClassLongPtrW", None) or getattr(
         user32, "GetClassLongW", None
@@ -456,8 +479,11 @@ def _class_icon_handles(user32, hwnd):
 
 
 def _apply_native_window_icon(
-    window, icon_path, native_icons=None, class_icons_before=None
-):
+    window: tk.Misc,
+    icon_path: str | Path,
+    native_icons: list[int] | None = None,
+    class_icons_before: list[int | None] | None = None,
+) -> list[int] | None:
     try:
         tk_hwnd = window.winfo_id()
     except tk.TclError:
@@ -523,7 +549,9 @@ def _apply_native_window_icon(
         return native_icons
 
 
-def _restore_native_window_class_icons(window, class_icons_before):
+def _restore_native_window_class_icons(
+    window: tk.Misc, class_icons_before: list[int | None] | None
+) -> None:
     """Restore shared class icons before releasing a settings window's handles."""
     if not class_icons_before:
         return
@@ -545,7 +573,7 @@ def _restore_native_window_class_icons(window, class_icons_before):
         return
 
 
-def _destroy_native_icons(native_icons):
+def _destroy_native_icons(native_icons: Iterable[int | None] | None) -> None:
     """Release icon handles owned by a closed settings window."""
     if not native_icons:
         return
@@ -561,7 +589,7 @@ def _destroy_native_icons(native_icons):
         return
 
 
-def _run_settings_ui(return_focus=False):
+def _run_settings_ui(return_focus: bool = False) -> None:
     global _settings_thread
 
     failure = None
@@ -581,7 +609,7 @@ def _run_settings_ui(return_focus=False):
         service = _SettingsWindowService(root)
         overlay = RecordingOverlay(root, on_cancel=_dispatch_overlay_cancel)
 
-        def process_requests():
+        def process_requests() -> None:
             try:
                 while True:
                     try:
@@ -620,7 +648,7 @@ def _run_settings_ui(return_focus=False):
             _report_overlay_unavailable(failure)
 
 
-def _ensure_settings_ui_thread(return_focus=False):
+def _ensure_settings_ui_thread(return_focus: bool = False) -> None:
     """Start the shared UI thread if needed.
 
     ``return_focus`` hands focus back after the hidden root starts, for
@@ -645,7 +673,11 @@ def _ensure_settings_ui_thread(return_focus=False):
 class SettingsWindow:
     """A tabbed customtkinter window for editing murmur configuration."""
 
-    def __init__(self, master=None, on_close=None):
+    def __init__(
+        self,
+        master: ctk.CTk | None = None,
+        on_close: Callable[[SettingsWindow], None] | None = None,
+    ) -> None:
         self.config = get_config()
         self._startup_notice = self.config.get_startup_notice()
         self.logger = get_logger()
@@ -659,13 +691,13 @@ class SettingsWindow:
         self.root.minsize(*_SETTINGS_WINDOW_MIN_SIZE)
         self.root.protocol("WM_DELETE_WINDOW", self._close)
         self.setting_vars = {}
-        self.numeric_vars = {}
+        self.numeric_vars: dict[str, tk.StringVar] = {}
         self._logo_image = None
         self._ollama_test_button = None
         self._ollama_test_in_progress = False
         self._ollama_test_token = None
-        self._update_button: Any = None
-        self._update_status_label: Any = None
+        self._update_button: ctk.CTkButton | None = None
+        self._update_status_label: ctk.CTkLabel | None = None
         self._statistics_results = queue.Queue()
         self._statistics_token = None
 
@@ -674,7 +706,7 @@ class SettingsWindow:
         self._setup_ui()
         self.root.after_idle(lambda: _fit_settings_window(self.root))
 
-    def _setup_ui(self):
+    def _setup_ui(self) -> None:
         self.root.grid_columnconfigure(0, weight=1)
         tabs_row = 2 if self._startup_notice else 1
         button_row = tabs_row + 1
@@ -931,7 +963,7 @@ class SettingsWindow:
         )
         ctk.CTkButton(button_bar, text="Save", command=self._save).grid(row=0, column=2)
 
-    def _add_startup_notice(self, row):
+    def _add_startup_notice(self, row: int) -> None:
         notice = self._startup_notice
         if notice is None:
             return
@@ -984,7 +1016,7 @@ class SettingsWindow:
         ).grid(row=0, column=column, padx=(4, 8), pady=6)
         self._startup_notice_banner = banner
 
-    def _show_startup_notice_details(self):
+    def _show_startup_notice_details(self) -> None:
         """Open a small modal listing each repaired setting."""
         notice = self._startup_notice
         if notice is None:
@@ -1062,13 +1094,13 @@ class SettingsWindow:
         )
         dialog.after(50, dialog.grab_set)
 
-    def _open_config_folder(self):
+    def _open_config_folder(self) -> None:
         try:
             os.startfile(self.config.config_dir)
         except OSError as exc:
             messagebox.showerror(_APP_DISPLAY_NAME, f"Could not open folder: {exc}")
 
-    def _dismiss_startup_notice(self):
+    def _dismiss_startup_notice(self) -> None:
         self.config.consume_startup_notice()
         banner = getattr(self, "_startup_notice_banner", None)
         if banner is not None:
@@ -1076,7 +1108,9 @@ class SettingsWindow:
             self._startup_notice_banner = None
         self._startup_notice = None
 
-    def _add_tab_reset_button(self, parent, tab_name):
+    def _add_tab_reset_button(
+        self, parent: ctk.CTkScrollableFrame, tab_name: str
+    ) -> None:
         ctk.CTkButton(
             parent,
             text="Reset This Tab",
@@ -1084,8 +1118,15 @@ class SettingsWindow:
         ).grid(row=99, column=0, sticky="w", padx=16, pady=(16, 10))
 
     def _add_text_row(
-        self, parent, row, label, variable, help_text="", *, stacked=False
-    ):
+        self,
+        parent: ctk.CTkScrollableFrame,
+        row: int,
+        label: str,
+        variable: tk.StringVar,
+        help_text: str = "",
+        *,
+        stacked: bool = False,
+    ) -> None:
         frame = ctk.CTkFrame(parent, fg_color="transparent")
         frame.grid(row=row, column=0, sticky="ew", padx=16, pady=10)
         frame.grid_columnconfigure(0 if stacked else 1, weight=1)
@@ -1107,7 +1148,7 @@ class SettingsWindow:
                 wraplength=520,
             ).grid(row=1, column=1, sticky="ew", padx=(16, 0), pady=(4, 0))
 
-    def _add_device_row(self, parent, row):
+    def _add_device_row(self, parent: ctk.CTkScrollableFrame, row: int) -> None:
         import torch
 
         # Only editable devices participate in Reset This Tab.
@@ -1122,7 +1163,14 @@ class SettingsWindow:
             list(SETTINGS_BY_KEY["device"].choices) if cuda_build else ["cpu"],
         )
 
-    def _add_select_row(self, parent, row, label, variable, values):
+    def _add_select_row(
+        self,
+        parent: ctk.CTkScrollableFrame,
+        row: int,
+        label: str,
+        variable: tk.StringVar | None,
+        values: list[str],
+    ) -> None:
         frame = ctk.CTkFrame(parent, fg_color="transparent")
         frame.grid(row=row, column=0, sticky="ew", padx=16, pady=10)
         frame.grid_columnconfigure(1, weight=1)
@@ -1132,7 +1180,7 @@ class SettingsWindow:
             row=0, column=1, sticky="ew", padx=(16, 0)
         )
 
-    def _add_microphone_row(self, parent, row):
+    def _add_microphone_row(self, parent: ctk.CTkScrollableFrame, row: int) -> None:
         frame = ctk.CTkFrame(parent, fg_color="transparent")
         frame.grid(row=row, column=0, sticky="ew", padx=16, pady=10)
         frame.grid_columnconfigure(0, weight=1)
@@ -1168,7 +1216,7 @@ class SettingsWindow:
         self._refresh_microphones(self.config.microphone, clear_error=False)
         self.root.after(1000, self._poll_microphone_status)
 
-    def _poll_microphone_status(self):
+    def _poll_microphone_status(self) -> None:
         if self._closed:
             return
         if self._microphone_generation != input_backend.generation:
@@ -1178,8 +1226,12 @@ class SettingsWindow:
         self.root.after(1000, self._poll_microphone_status)
 
     def _refresh_microphones(
-        self, preference=..., *, clear_error=True, refresh_backend=False
-    ):
+        self,
+        preference: dict[str, str] | EllipsisType | None = ...,
+        *,
+        clear_error: bool = True,
+        refresh_backend: bool = False,
+    ) -> None:
         if preference is ... and hasattr(self, "_microphone_choices"):
             preference = self._selected_microphone()
         elif preference is ...:
@@ -1193,7 +1245,9 @@ class SettingsWindow:
                 refresh_failed = True
                 input_status.set_error(f"Microphone refresh failed: {exc}")
         self._microphone_generation = input_backend.generation
-        self._microphone_choices = {"System default": None}
+        self._microphone_choices: dict[str, dict[str, str] | None] = {
+            "System default": None
+        }
         try:
             devices = list_input_devices()
         except Exception as exc:
@@ -1241,10 +1295,10 @@ class SettingsWindow:
             input_status.clear_active()
         self._update_microphone_status()
 
-    def _selected_microphone(self):
+    def _selected_microphone(self) -> dict[str, str] | None:
         return self._microphone_choices.get(self.microphone_var.get())
 
-    def _update_microphone_status(self):
+    def _update_microphone_status(self) -> None:
         preference = normalize_value(
             self.config.microphone, SETTINGS_BY_KEY["microphone"]
         )
@@ -1276,7 +1330,14 @@ class SettingsWindow:
             text=f"Preferred: {preferred}\n{using}{pending}"
         )
 
-    def _add_switch(self, parent, row, text, variable, help_text=""):
+    def _add_switch(
+        self,
+        parent: ctk.CTkScrollableFrame,
+        row: int,
+        text: str,
+        variable: tk.BooleanVar,
+        help_text: str = "",
+    ) -> None:
         frame = ctk.CTkFrame(parent, fg_color="transparent")
         frame.grid(row=row, column=0, sticky="ew", padx=16, pady=10)
         frame.grid_columnconfigure(0, weight=1)
@@ -1293,7 +1354,9 @@ class SettingsWindow:
                 wraplength=620,
             ).grid(row=1, column=0, sticky="ew", pady=(4, 0))
 
-    def _add_number_row(self, parent, row, setting):
+    def _add_number_row(
+        self, parent: ctk.CTkScrollableFrame, row: int, setting: SettingMetadata
+    ) -> None:
         current_value = normalize_value(
             self.config.get(setting.key, setting.default),
             setting,
@@ -1313,11 +1376,13 @@ class SettingsWindow:
         value_label = ctk.CTkLabel(frame, text=f"Current: {current_value}")
         value_label.grid(row=0, column=2, sticky="e", padx=(12, 0))
 
-        def on_slider(value):
+        def on_slider(value: float) -> None:
             rounded_value = normalize_value(value, setting)
             entry_var.set(str(rounded_value))
             value_label.configure(text=f"Current: {rounded_value}")
 
+        assert isinstance(setting.min_value, int)
+        assert isinstance(setting.max_value, int)
         slider = ctk.CTkSlider(
             frame,
             from_=setting.min_value,
@@ -1328,7 +1393,7 @@ class SettingsWindow:
         )
         slider.grid(row=1, column=1, sticky="ew", padx=(16, 12), pady=(6, 0))
 
-        def on_entry_change(*_args):
+        def on_entry_change(*_args: str) -> None:
             try:
                 parsed_value = parse_numeric_text(entry_var.get(), setting)
             except NumericSettingError:
@@ -1362,7 +1427,7 @@ class SettingsWindow:
                 row=3, column=1, columnspan=2, sticky="ew", padx=(16, 0), pady=(4, 0)
             )
 
-    def _collect_numeric_values(self):
+    def _collect_numeric_values(self) -> dict[str, int] | None:
         numeric_values = {}
         for key, variable in getattr(self, "numeric_vars", {}).items():
             setting = SETTINGS_BY_KEY[key]
@@ -1384,7 +1449,7 @@ class SettingsWindow:
             numeric_values[key] = parsed_value
         return numeric_values
 
-    def _reset_tab_to_defaults(self, tab_name):
+    def _reset_tab_to_defaults(self, tab_name: str) -> None:
         for setting in settings_for_tab(tab_name):
             if setting.key == "microphone":
                 self._refresh_microphones(None)
@@ -1400,12 +1465,12 @@ class SettingsWindow:
                 default_value if setting.value_type == "bool" else str(default_value)
             )
 
-    def _read_config_value(self, key):
+    def _read_config_value(self, key: str) -> object:
         if hasattr(self.config, "get"):
             return self.config.get(key, SETTINGS_BY_KEY[key].default)
         return getattr(self.config, key, SETTINGS_BY_KEY[key].default)
 
-    def _changed_restart_settings(self, updated_values):
+    def _changed_restart_settings(self, updated_values: dict[str, object]) -> list[str]:
         changed_restart_settings = []
         for key, new_value in updated_values.items():
             setting = SETTINGS_BY_KEY.get(key)
@@ -1416,7 +1481,7 @@ class SettingsWindow:
                 changed_restart_settings.append(setting.label)
         return changed_restart_settings
 
-    def _set_ollama_test_button_busy(self, busy):
+    def _set_ollama_test_button_busy(self, busy: bool) -> None:
         button = getattr(self, "_ollama_test_button", None)
         if button is None:
             return
@@ -1426,14 +1491,14 @@ class SettingsWindow:
             text="Testing…" if busy else "Test Ollama Connection",
         )
 
-    def _finish_ollama_connection_test(self, result):
+    def _finish_ollama_connection_test(self, result: OllamaConnectionCheck) -> None:
         self._set_ollama_test_button_busy(False)
         if result.ok:
             messagebox.showinfo(_APP_DISPLAY_NAME, result.message, parent=self.root)
         else:
             messagebox.showerror(_APP_DISPLAY_NAME, result.message, parent=self.root)
 
-    def _poll_ollama_connection_test_result(self):
+    def _poll_ollama_connection_test_result(self) -> None:
         if not self._ollama_test_in_progress:
             return
 
@@ -1455,15 +1520,15 @@ class SettingsWindow:
         with contextlib.suppress(tk.TclError):
             self.root.after(100, self._poll_ollama_connection_test_result)
 
-    def _test_ollama_connection(self):
+    def _test_ollama_connection(self) -> None:
         timeout_setting = SETTINGS_BY_KEY["ollama_timeout_seconds"]
-        timeout_var = self.numeric_vars.get("ollama_timeout_seconds")
         try:
+            timeout_var = self.numeric_vars["ollama_timeout_seconds"]
             configured_timeout = parse_numeric_text(
-                timeout_var.get(),  # ty: ignore[missing-union-attribute]
+                timeout_var.get(),
                 timeout_setting,
             )
-        except (AttributeError, NumericSettingError):
+        except (KeyError, NumericSettingError):
             configured_timeout = timeout_setting.default
 
         endpoint = self.ollama_endpoint_var.get()
@@ -1476,7 +1541,7 @@ class SettingsWindow:
         test_window_ref = weakref.ref(self)
         test_token = self._ollama_test_token
 
-        def run():
+        def run() -> None:
             result = check_ollama_connection(
                 endpoint=endpoint,
                 model_name=model_name,
@@ -1486,7 +1551,7 @@ class SettingsWindow:
 
         threading.Thread(target=run, daemon=True).start()
 
-    def _add_update_controls(self, header):
+    def _add_update_controls(self, header: ctk.CTkFrame) -> None:
         """Show update status, the running version, and a manual update check on one row."""
         controls = ctk.CTkFrame(header, fg_color="transparent")
         controls.grid(row=0, column=2, sticky="e")
@@ -1505,15 +1570,19 @@ class SettingsWindow:
         self._update_button.grid(row=0, column=2)
         self._render_update_state()
 
-    def _check_for_updates(self):
+    def _check_for_updates(self) -> None:
         updater.start_check(
             lambda message, exc: diagnostics.warning(message, exception=exc)
         )
         self._render_update_state()
 
-    def _render_update_state(self):
+    def _render_update_state(self) -> None:
         """Mirror the updater state, polling while a check is in progress."""
-        if getattr(self, "_closed", False) or self._update_button is None:
+        if (
+            getattr(self, "_closed", False)
+            or self._update_button is None
+            or self._update_status_label is None
+        ):
             return
         state = updater.get_state()
         enabled, status = _update_view(state)
@@ -1523,7 +1592,7 @@ class SettingsWindow:
             with contextlib.suppress(tk.TclError):
                 self.root.after(250, self._render_update_state)
 
-    def _setup_statistics(self, parent):
+    def _setup_statistics(self, parent: ctk.CTkScrollableFrame) -> None:
         self._add_switch(
             parent,
             0,
@@ -1602,7 +1671,7 @@ class SettingsWindow:
         threading.Thread(target=work, daemon=True).start()
         self.root.after(100, self._poll_statistics_result)
 
-    def _poll_statistics_result(self):
+    def _poll_statistics_result(self) -> None:
         if getattr(self, "_closed", False):
             return
         while True:
@@ -1647,10 +1716,10 @@ class SettingsWindow:
         if self._statistics_token is not None:
             self.root.after(100, self._poll_statistics_result)
 
-    def _refresh_statistics(self):
+    def _refresh_statistics(self) -> None:
         self._statistics_request("summary")
 
-    def _export_statistics(self):
+    def _export_statistics(self) -> None:
         if self._statistics_token is not None:
             return
         path = filedialog.asksaveasfilename(
@@ -1663,7 +1732,7 @@ class SettingsWindow:
         if path:
             self._statistics_request("export", path)
 
-    def _delete_statistics(self):
+    def _delete_statistics(self) -> None:
         if self._statistics_token is not None:
             return
         if messagebox.askyesno(
@@ -1717,7 +1786,7 @@ class SettingsWindow:
             _APP_DISPLAY_NAME, "Diagnostic logs cleared.", parent=self.root
         )
 
-    def _purge_training_data(self):
+    def _purge_training_data(self) -> None:
         summary = self.logger.get_storage_summary()
         if summary.file_count == 0:
             messagebox.showinfo(
@@ -1762,7 +1831,7 @@ class SettingsWindow:
                 parent=self.root,
             )
 
-    def _save(self):
+    def _save(self) -> None:
         updated_values = self._collect_settings()
         if updated_values is None:
             return
@@ -1885,7 +1954,7 @@ class SettingsWindow:
             updated_values["enable_statistics"] = statistics_var.get()
         return updated_values
 
-    def _confirm_logging_change(self, new_logging):
+    def _confirm_logging_change(self, new_logging: bool) -> bool:
         """Ask before turning on training data logging; False cancels the save.
 
         This runs after validation so a form error never asks for consent twice.
@@ -1901,12 +1970,13 @@ class SettingsWindow:
             self.logging_var.set(False)
         return confirmed
 
-    def _apply_settings(self, updated_values):
+    def _apply_settings(self, updated_values: dict[str, object]) -> bool:
         """Write autostart, then config, rolling autostart back if config fails.
 
         Returns False after showing an error, with settings left unsaved.
         """
         new_autostart = updated_values["start_with_windows"]
+        assert isinstance(new_autostart, bool)
         try:
             previous_autostart = is_autostart_enabled()
         except OSError as exc:
@@ -1953,13 +2023,13 @@ class SettingsWindow:
             return False
         return True
 
-    def is_open(self):
+    def is_open(self) -> bool:
         try:
             return bool(self.root.winfo_exists()) and not self._closed
         except tk.TclError:
             return False
 
-    def focus(self):
+    def focus(self) -> None:
         if not self.is_open():
             return
 
@@ -1967,7 +2037,7 @@ class SettingsWindow:
         self.root.lift()
         self.root.focus_force()
 
-    def _close(self):
+    def _close(self) -> None:
         if getattr(self, "_closed", False):
             return
 
@@ -1993,19 +2063,21 @@ class SettingsWindow:
                 if on_close is not None:
                     on_close(self)
 
-    def show(self):
+    def show(self) -> None:
         self.focus()
         if self._owns_root:
             self.root.mainloop()
 
 
-def show_settings():
+def show_settings() -> None:
     """Request the settings window from the persistent CustomTk UI thread."""
     _ensure_settings_ui_thread()
     _settings_requests.put(_SHOW_SETTINGS_REQUEST)
 
 
-def request_overlay_state(state, session=None, message=""):
+def request_overlay_state(
+    state: str, session: int | None = None, message: str = ""
+) -> None:
     """Queue a recording overlay state without blocking the caller.
 
     Safe to call from any thread. Failures stay inside the overlay so capture
@@ -2020,7 +2092,7 @@ def request_overlay_state(state, session=None, message=""):
         _report_overlay_unavailable(exc)
 
 
-def close_overlay():
+def close_overlay() -> None:
     """Hide and release the overlay window if the UI thread is running."""
     with _settings_thread_lock:
         if _settings_thread is None or not _settings_thread.is_alive():
