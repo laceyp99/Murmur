@@ -232,7 +232,9 @@ flowchart TB
     Metadata --> Done["Keep local training record"]
 ```
 
-Files are stored in `%APPDATA%\murmur\training_data\`:
+Choose **Open Training Data Folder** in **Data Privacy** to open
+`%APPDATA%\murmur\training_data\` in File Explorer. If the folder is missing,
+Murmur creates it without enabling training data logging.
 
 ```text
 training_data/

@@ -193,6 +193,39 @@ def test_save_diagnostics_independently_of_training(
     assert window.config.get("logging_consent_updated_at") is None
 
 
+def test_open_training_folder_without_enabling_logging(
+    autostart_window, monkeypatch, tmp_path
+):
+    folder = tmp_path / "training_data"
+    monkeypatch.setattr(settings_module, "get_training_data_dir", lambda: folder)
+    open_folder = Mock()
+    monkeypatch.setattr(settings_module.os, "startfile", open_folder, raising=False)
+
+    autostart_window._open_training_data_folder()
+
+    assert folder.is_dir()
+    open_folder.assert_called_once_with(folder)
+    assert not autostart_window.config.enable_logging
+    assert not autostart_window.logging_var.get()
+
+
+def test_training_folder_creation_failure_reports_error(
+    autostart_window, monkeypatch, tmp_path
+):
+    blocked = tmp_path / "training_data"
+    blocked.touch()
+    monkeypatch.setattr(settings_module, "get_training_data_dir", lambda: blocked)
+    open_folder = Mock()
+    monkeypatch.setattr(settings_module.os, "startfile", open_folder, raising=False)
+
+    autostart_window._open_training_data_folder()
+
+    open_folder.assert_not_called()
+    assert (
+        "training data folder" in settings_module.messagebox.showerror.call_args.args[1]
+    )
+
+
 def test_open_logs_folder_before_logging_is_enabled(
     autostart_window, monkeypatch, tmp_path
 ):
