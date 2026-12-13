@@ -7,6 +7,7 @@ import contextlib
 import sys
 import threading
 import time
+from typing import Literal
 
 from . import diagnostics, updater
 from .audio import AudioData, AudioRecorder
@@ -18,7 +19,11 @@ from .config import DEFAULT_CONFIG, ConfigError, get_config
 from .hotkey import HotkeyManager, HotkeyState, RecordingRequest, is_hotkey_valid
 from .logger import get_logger
 from .media_control import get_media_controller
-from .observations import observe_transcription
+from .observations import (
+    ObservationCallback,
+    TranscriptionObservation,
+    observe_transcription,
+)
 from .recording_overlay import (
     CANCELLED,
     CANCELLED_DONE,
@@ -39,7 +44,7 @@ from .transcription_live import (
     TranscriptChunk,
 )
 from .tray import TrayManager
-from .usage_stats import get_usage_stats
+from .usage_stats import SessionCollector, get_usage_stats
 from .vad import (
     LiveSpeechSegment,
     LiveVADSegmentationWorker,
@@ -99,7 +104,7 @@ class MurmurApp:
     _last_session_id = 0
     _overlay_shown = False
 
-    def __init__(self, preload_model: bool = True):
+    def __init__(self, preload_model: bool = True) -> None:
         """
         Initialize the murmur application.
 
@@ -175,11 +180,16 @@ class MurmurApp:
         session = self._session
         return session.cancelled if session is not None else threading.Event()
 
-    def _stats_collector(self):
+    def _stats_collector(self) -> SessionCollector | None:
         session = self._session
         return session.stats if session is not None else None
 
-    def _stats(self, method, *args, **kwargs):
+    def _stats(
+        self,
+        method: Literal["update", "stage", "issue", "issue_once", "finish"],
+        *args: object,
+        **kwargs: object,
+    ) -> None:
         """Keep optional metadata collection outside dictation's failure path."""
         collector = self._stats_collector()
         if collector is not None:
@@ -188,13 +198,13 @@ class MurmurApp:
             except Exception:
                 diagnostics.warning("Could not record usage statistics.")
 
-    def _stats_observer(self):
+    def _stats_observer(self) -> ObservationCallback | None:
         """Capture this collector so late observations cannot target a new session."""
         collector = self._stats_collector()
         if collector is None:
             return None
 
-        def observe(event):
+        def observe(event: TranscriptionObservation) -> None:
             stage = {
                 "whisper_live": "live_whisper",
                 "whisper_offline": "offline_whisper",
@@ -1246,7 +1256,7 @@ class MurmurApp:
         # State logging is handled in other methods
 
 
-def main():
+def main() -> None:
     """Main entry point for the application."""
     # The console script enters here directly; run.py has usually started this.
     capture_build_info_in_background()
@@ -1256,7 +1266,7 @@ def main():
     tray_error = None
     tray_done = threading.Event()
 
-    def run_tray():
+    def run_tray() -> None:
         nonlocal tray_error
         try:
             app.tray.run()  # ty: ignore[missing-union-attribute]

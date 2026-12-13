@@ -2,12 +2,13 @@
 Audio recording functionality for murmur.
 """
 
+from __future__ import annotations
+
 import contextlib
 import threading
 import time
-from collections.abc import Callable
-from dataclasses import dataclass
-from typing import Any
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
 
@@ -25,7 +26,25 @@ from .input_devices import (
     resolve_input_device,
 )
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from sounddevice import CallbackFlags, InputStream
+
 DEFAULT_MAX_RECORDING_DURATION = 300
+
+
+class _CallbackTime(Protocol):
+    inputBufferAdcTime: float  # noqa: N815 - PortAudio field name
+
+
+@dataclass
+class _CallbackState:
+    lock: threading.RLock = field(default_factory=threading.RLock)
+    buffered: list[
+        tuple[np.ndarray, int, _CallbackTime | None, CallbackFlags | None]
+    ] = field(default_factory=list)
+    ready: bool = False
 
 
 @dataclass
@@ -41,7 +60,7 @@ class AudioData:
 class AudioRecorder:
     """Records audio from the microphone."""
 
-    def __init__(self, config: Config | None = None):
+    def __init__(self, config: Config | None = None) -> None:
         self.config = config or get_config()
         self._keep_microphone_ready = bool(
             self.config.get("keep_microphone_ready", False)
@@ -57,7 +76,7 @@ class AudioRecorder:
         self._recording = False
         self._audio_data = []
         self._lock = threading.RLock()
-        self._stream: Any = None
+        self._stream: InputStream | None = None
         self._recording_start: float | None = None
         self._block_callback: Callable[[np.ndarray], None] | None = None
         self._on_block_callback_error: Callable[[Exception], None] | None = None
@@ -85,7 +104,12 @@ class AudioRecorder:
             try:
                 self._start_recording(preparing=True)
                 ready = self._first_callback.wait(self._prepare_timeout)
-                if not ready or self._closed or not self._stream.active:
+                if (
+                    not ready
+                    or self._closed
+                    or self._stream is None
+                    or not self._stream.active
+                ):
                     self._release_stream()
                     self._report_readiness_failure()
                     return False
@@ -148,8 +172,10 @@ class AudioRecorder:
                 self._release_stream()
             return valid
 
-    def _parse_max_recording_duration(self, raw_duration) -> float:
+    def _parse_max_recording_duration(self, raw_duration: str | float | None) -> float:
         """Return a positive recording limit, falling back to the default."""
+        if raw_duration is None:
+            return DEFAULT_MAX_RECORDING_DURATION
         try:
             duration = float(raw_duration)
         except (TypeError, ValueError):
@@ -198,18 +224,19 @@ class AudioRecorder:
         with self._lock:
             self._on_capture_error = callback
 
-    def start_recording(self):
+    def start_recording(self) -> None:
         """Start recording audio."""
         with self._lifecycle_lock:
             self._start_recording()
 
-    def _start_recording(self, *, preparing=False):
+    def _start_recording(self, *, preparing: bool = False) -> None:
         if self._closed:
             raise RuntimeError("Audio recorder is closed")
         with self._lock:
             if self._recording:
                 return
-        if sd is None:
+        backend = sd
+        if backend is None:
             raise RuntimeError(
                 "sounddevice/PortAudio is unavailable; install PortAudio before recording"
             )
@@ -220,7 +247,7 @@ class AudioRecorder:
                 return
 
             self._activation_time = None
-            if reusable and not preparing:
+            if reusable and not preparing and self._stream is not None:
                 with contextlib.suppress(Exception):
                     self._activation_time = float(self._stream.time)
             self._recording = not preparing
@@ -241,40 +268,39 @@ class AudioRecorder:
         # feed its early blocks to either the full recording or live VAD.
         stream = None
         try:
-            callback_state: Any = None
+            callback_state: _CallbackState
 
-            def make_stream(**kwargs):
+            def make_stream(**kwargs: object) -> InputStream:
                 nonlocal callback_state
                 self._first_callback.clear()
-                callback_lock = threading.RLock()
-                buffered = []
-                state: dict[str, Any] = {
-                    "lock": callback_lock,
-                    "buffered": buffered,
-                    "ready": False,
-                }
+                state = _CallbackState()
                 callback_state = state
 
-                def candidate_callback(indata, frames, time_info, status):
+                def candidate_callback(
+                    indata: np.ndarray,
+                    frames: int,
+                    time_info: _CallbackTime | None,
+                    status: CallbackFlags | None,
+                ) -> None:
                     self._first_callback.set()
-                    with callback_lock:
-                        if not state["ready"]:
+                    with state.lock:
+                        if not state.ready:
                             if not preparing:
-                                buffered.append(
+                                state.buffered.append(
                                     (indata.copy(), frames, time_info, status)
                                 )
                         else:
                             self._audio_callback(indata, frames, time_info, status)
 
                 kwargs["callback"] = candidate_callback
-                return sd.InputStream(**kwargs)  # ty: ignore[missing-union-attribute]
+                return backend.InputStream(**kwargs)
 
             with input_backend.lock:
                 input_backend.refresh_if_pending()
                 stream, selection = open_input_stream(
                     self.config.get("microphone", None),
                     make_stream,
-                    backend=sd,
+                    backend=backend,
                     samplerate=self.sample_rate,
                     channels=1,
                     dtype=np.float32,
@@ -285,11 +311,11 @@ class AudioRecorder:
                 self._stream = stream
                 self._selection = selection
                 input_status.set_active(selection)
-                with callback_state["lock"]:
-                    for block, frames, time_info, status in callback_state["buffered"]:
+                with callback_state.lock:
+                    for block, frames, time_info, status in callback_state.buffered:
                         self._audio_callback(block, frames, time_info, status)
-                    callback_state["buffered"].clear()
-                    callback_state["ready"] = True
+                    callback_state.buffered.clear()
+                    callback_state.ready = True
             threading.Thread(
                 target=self._watch_stream, args=(stream,), daemon=True
             ).start()
@@ -298,7 +324,7 @@ class AudioRecorder:
             input_status.set_error(f"Could not open a microphone: {exc}")
             raise
 
-    def _watch_stream(self, stream) -> None:
+    def _watch_stream(self, stream: InputStream) -> None:
         """Notice a stream that PortAudio stops before the user stops recording."""
         while True:
             time.sleep(0.3)
@@ -332,7 +358,9 @@ class AudioRecorder:
                 )
                 return
 
-    def _report_capture_error(self, message: str, *, stream=None) -> None:
+    def _report_capture_error(
+        self, message: str, *, stream: InputStream | None = None
+    ) -> None:
         with input_backend.lock:
             with self._lock:
                 if (
@@ -348,7 +376,7 @@ class AudioRecorder:
         if callback is not None:
             callback(message)
 
-    def _rollback_failed_start(self, stream) -> None:
+    def _rollback_failed_start(self, stream: InputStream | None) -> None:
         """Close a partly opened stream and clear recording state."""
         with self._lock:
             self._recording = False
@@ -447,7 +475,13 @@ class AudioRecorder:
                     error_handler(exc)
             return False
 
-    def _audio_callback(self, indata: np.ndarray, frames: int, time_info, status):
+    def _audio_callback(
+        self,
+        indata: np.ndarray,
+        frames: int,
+        time_info: _CallbackTime | None,
+        status: CallbackFlags | None,
+    ) -> None:
         """Callback for audio stream."""
         audio_block: np.ndarray | None = None
         block_callback: Callable[[np.ndarray], None] | None = None
@@ -460,7 +494,11 @@ class AudioRecorder:
             activation = getattr(self, "_activation_time", None)
             if activation is not None:
                 try:
-                    adc_time = float(time_info.inputBufferAdcTime)
+                    adc_time = (
+                        float(time_info.inputBufferAdcTime)
+                        if time_info is not None
+                        else 0.0
+                    )
                     if np.isfinite(adc_time) and adc_time > 0:
                         trim = max(
                             0, int(np.ceil((activation - adc_time) * self.sample_rate))

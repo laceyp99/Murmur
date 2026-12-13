@@ -50,6 +50,10 @@ to normal runtime logs. Training-data persistence must remain opt-in.
 - Inspect existing provider and test patterns before editing.
 - This is a Windows-first desktop app, so prefer PowerShell-friendly commands and paths.
 - Do not log dictated transcript contents in normal runtime logs.
+- Annotate function parameters and returns. Prefer concrete types, use
+  `object` for values that need validation, and use a small `Protocol` when
+  implementations share an interface. Reserve `Any` for dynamic boundaries
+  and explain why when the reason is unclear.
 - Keep relevant documentation and Mermaid pipeline diagrams synchronized with meaningful behavior changes.
 
 ## Setup And Validation

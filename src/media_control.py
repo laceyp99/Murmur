@@ -5,9 +5,16 @@ Allows pausing/resuming system media (Spotify, YouTube, VLC, etc.) during record
 
 import asyncio
 import threading
+from collections.abc import Callable, Coroutine
 from importlib.util import find_spec
+from typing import TYPE_CHECKING
 
 from . import diagnostics
+
+if TYPE_CHECKING:
+    from winrt.windows.media.control import (
+        GlobalSystemMediaTransportControlsSession as MediaSession,
+    )
 
 # Measured calls finish in under 50 ms, even with Whisper busy on the CPU.
 # Stop resumes beside finalization, but a hung call still delays the next
@@ -23,7 +30,7 @@ class MediaController:
     Gracefully handles cases where WinRT is unavailable (older Windows versions).
     """
 
-    def __init__(self, timeout: float = DEFAULT_TIMEOUT_SECONDS):
+    def __init__(self, timeout: float = DEFAULT_TIMEOUT_SECONDS) -> None:
         self._available: bool | None = None
         self._timeout = timeout
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -61,7 +68,9 @@ class MediaController:
                 self._loop = loop
             return self._loop
 
-    def _run_async(self, coro_func):
+    def _run_async[T](
+        self, coro_func: Callable[[], Coroutine[object, object, T]]
+    ) -> T | None:
         """
         Run an async coroutine function on the shared media loop and wait for it.
 
@@ -189,7 +198,7 @@ class MediaController:
                 )
                 return True
 
-            def is_paused(session) -> bool:
+            def is_paused(session: "MediaSession") -> bool:
                 playback_info = session.get_playback_info()
                 return (
                     playback_info is not None

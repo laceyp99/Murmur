@@ -18,7 +18,7 @@ from whisper.audio import SAMPLE_RATE as WHISPER_SAMPLE_RATE
 from . import diagnostics
 from .audio import AudioData
 from .cancellation import check_cancelled
-from .config import get_config
+from .config import Config, get_config
 from .llm_postprocess import CleanupStatus, LLMPostProcessor, OllamaClient
 from .observations import emit_observation, failure_category
 from .user_vocab import load_user_vocab
@@ -107,13 +107,13 @@ class Transcriber:
 
     def __init__(
         self,
-        config=None,
+        config: Config | None = None,
         model: whisper.Whisper | None = None,
         device: str | None = None,
         llm_post_processor: LLMPostProcessor | None = None,
         *,
         model_name: str | None = None,
-    ):
+    ) -> None:
         self.config = config or get_config()
         self._model: whisper.Whisper | None = model
         self._model_name = model_name if model is not None else None

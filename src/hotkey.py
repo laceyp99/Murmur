@@ -51,7 +51,7 @@ class HotkeyEvent:
 class RecordingRequest:
     """One hotkey attempt whose cancel/commit boundary is atomic."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.cancelled = threading.Event()
         self._lock = threading.Lock()
         self._committed = False
@@ -138,7 +138,7 @@ class HotkeyManager:
     starts recording, and pressing it again stops recording.
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.config = get_config()
         self._state: HotkeyState = HotkeyState.IDLE
         self._on_start: Callable[[RecordingRequest], None] | None = None

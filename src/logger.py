@@ -52,7 +52,7 @@ class DataLogger:
     - Transcription metadata as JSON
     """
 
-    def __init__(self, log_dir: Path | None = None):
+    def __init__(self, log_dir: Path | None = None) -> None:
         self.config = get_config()
 
         if log_dir is None:

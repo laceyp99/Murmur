@@ -13,7 +13,7 @@ class ClipboardManager:
     Manages clipboard operations for copying transcribed text.
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._last_copied: str | None = None
 
     def copy(self, text: str) -> bool:
