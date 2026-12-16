@@ -1,3 +1,6 @@
+import ctypes
+import sys
+
 import numpy as np
 import pytest
 
@@ -470,6 +473,48 @@ def test_state_change_clears_hover_but_redraw_keeps_it(monkeypatch):
     view.show(PROCESSING, "", 0.0)
     assert not view._hover
     assert view._geometry[2:] == (100, 36)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="uses the Windows drawing call")
+def test_pill_draws_and_resizes_a_real_windows_window(monkeypatch):
+    from ctypes import wintypes
+    from types import SimpleNamespace
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.CreateWindowExW.restype = wintypes.HWND
+    user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    user32.DestroyWindow.argtypes = [wintypes.HWND]
+    # A plain hidden window. A second Tk interpreter in one process can fail to load.
+    hwnd = user32.CreateWindowExW(
+        overlay_module._WS_EX_LAYERED, "Static", None, 0, 0, 0, 1, 1, *[None] * 4
+    )
+    assert hwnd, ctypes.WinError(ctypes.get_last_error())
+
+    view = overlay_module.OverlayWindow.__new__(overlay_module.OverlayWindow)
+    view._hwnd = hwnd
+    view._state = HIDDEN
+    view._scale = 1
+    view._hover = False
+    view._visible = True
+    view._tooltip_job = None
+    view._tooltip = None
+    view._geometry = None
+    view._font = overlay_module._load_font(1)
+    view._window = SimpleNamespace(geometry=lambda _value: None)
+    monkeypatch.setattr(
+        overlay_module, "_primary_work_area", lambda _window: (0, 0, 1920, 1040)
+    )
+    try:
+        for state, expected in (
+            (RECORDING, (875, 988, 1045, 1024)),
+            (PROCESSING, (910, 988, 1010, 1024)),
+        ):
+            view.show(state, "", 0.0, [0.5] * HISTORY_BARS)
+            rect = wintypes.RECT()
+            assert user32.GetWindowRect(hwnd, ctypes.byref(rect))
+            assert (rect.left, rect.top, rect.right, rect.bottom) == expected
+    finally:
+        user32.DestroyWindow(hwnd)
 
 
 def test_animation_redraw_preserves_hover_and_single_tooltip_timer():
