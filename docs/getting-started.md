@@ -266,7 +266,8 @@ failure stops startup.
 
 1. Wait for the murmur icon in the Windows system tray.
 2. Press `Ctrl+Shift+Space` (or the configured hotkey) to start a recording.
-3. Wait for the pill's three pulsing bars above the taskbar, then speak normally.
+3. Wait for the pill's row of dots above the taskbar, then speak normally. The
+   dots become bars that follow your voice.
    If the overlay is disabled, wait for `Recording...` in the tray menu.
 4. Press the hotkey again to stop. The pill switches to a loading spinner.
    The configured maximum duration also stops recording automatically.

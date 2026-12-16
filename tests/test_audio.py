@@ -351,6 +351,19 @@ def start_fake_recorder(monkeypatch, *, sample_rate=10, max_recording_duration=0
     return recorder
 
 
+def test_recent_blocks_returns_newest_audio_only_while_recording():
+    recorder = AudioRecorder.__new__(AudioRecorder)
+    recorder._lock = __import__("threading").RLock()
+    recorder._recording = True
+    recorder._audio_data = [np.full((2, 1), value) for value in (1, 2, 3)]
+
+    assert [block[0, 0] for block in recorder.recent_blocks(2)] == [2, 3]
+    assert len(recorder._audio_data) == 3
+
+    recorder._recording = False
+    assert recorder.recent_blocks(2) == []
+
+
 def test_audio_callback_hands_block_to_registered_callback():
     recorder = AudioRecorder.__new__(AudioRecorder)
     recorder._lock = __import__("threading").RLock()

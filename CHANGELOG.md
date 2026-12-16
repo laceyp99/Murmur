@@ -7,6 +7,19 @@ Release versions are declared in `pyproject.toml`.
 
 ## [Unreleased]
 
+## [0.2.12] - 2026-12-15
+
+### Added
+
+- **Settings > Data Privacy** has an **Open Training Data Folder** button that opens the folder in File Explorer.
+
+### Changed
+
+- The recording pill now shows about the last two seconds of microphone loudness as scrolling bars, with a row of dots for silence. Loudness stays in memory and is never logged or saved.
+- The pill, its icons, and its rounded ends are now drawn with smooth edges.
+- The pill shrinks while your recording is processed.
+- The debug details switch is disabled while diagnostic logging is off.
+
 ## [0.2.11] - 2026-12-12
 
 ### Fixed

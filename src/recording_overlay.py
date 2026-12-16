@@ -2,8 +2,10 @@
 Passive on-screen recording status overlay for murmur.
 
 Everything here runs on the shared CustomTkinter UI thread owned by
-``settings_gui``. The overlay only reflects session state: it never reads audio
-levels or transcript text and never takes focus. The pill accepts cancellation.
+``settings_gui``. The overlay reflects session state and microphone loudness. It
+reads recent audio from memory only to size the recording bars, never stores or
+logs it, never reads transcript text, and never takes focus. The pill accepts
+cancellation.
 """
 
 from __future__ import annotations
@@ -15,13 +17,15 @@ import sys
 import time
 import tkinter as tk
 from ctypes import wintypes
-from tkinter import font as tkfont
 from typing import TYPE_CHECKING, Literal
+
+import numpy as np
+from PIL import Image, ImageColor, ImageDraw, ImageFont, ImageTk
 
 from . import diagnostics
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
 HIDDEN = "hidden"
 RECORDING = "recording"
@@ -39,6 +43,13 @@ SUCCESS_HIDE_MS = 2000
 ERROR_HIDE_MS = 3000
 NOTICE_HIDE_MS = 5000
 ANIMATION_FRAME_MS = 40
+
+# One bar per 100 ms recorder block, so the pill shows about two seconds.
+HISTORY_BARS = 20
+# Loudness drawn as a dot and as a full-height bar, in dB relative to full scale.
+_LEVEL_FLOOR_DB = -60.0
+_LEVEL_TOP_DB = -25.0
+_LEVEL_RANGE_DB = _LEVEL_TOP_DB - _LEVEL_FLOOR_DB
 
 # A session's stages only move forward, so a late request cannot rewind it.
 _SESSION_STAGES = {
@@ -61,11 +72,17 @@ _ERROR_COLOR = "#fbbf24"
 
 # Logical pixels at 96 DPI; scaled by the display DPI at draw time.
 _PILL_HEIGHT = 36
-_ICON_PILL_WIDTH = 100
+_RECORDING_PILL_WIDTH = 170
+_PROCESSING_PILL_WIDTH = 100
+# The divider sits this far from the right edge, leaving room for the X.
+_CANCEL_WIDTH = 38
 _BOTTOM_MARGIN = 16
 _TEXT_PADDING = 14
 _TEXT_ICON_SIZE = 16
 _TEXT_ICON_GAP = 8
+_FONT_PIXELS = 13.5
+# Shapes are drawn this many times larger, then reduced to smooth their edges.
+_SUPERSAMPLE = 4
 
 _GWL_EXSTYLE = -20
 _WS_EX_TRANSPARENT = 0x00000020
@@ -79,6 +96,33 @@ _SWP_NOACTIVATE = 0x0010
 _SWP_SHOWWINDOW = 0x0040
 _SW_HIDE = 0
 _SPI_GETWORKAREA = 0x0030
+_ULW_ALPHA = 0x00000002
+_AC_SRC_ALPHA = 1
+
+
+class _BitmapInfoHeader(ctypes.Structure):
+    _fields_ = (
+        ("biSize", wintypes.DWORD),
+        ("biWidth", wintypes.LONG),
+        ("biHeight", wintypes.LONG),
+        ("biPlanes", wintypes.WORD),
+        ("biBitCount", wintypes.WORD),
+        ("biCompression", wintypes.DWORD),
+        ("biSizeImage", wintypes.DWORD),
+        ("biXPelsPerMeter", wintypes.LONG),
+        ("biYPelsPerMeter", wintypes.LONG),
+        ("biClrUsed", wintypes.DWORD),
+        ("biClrImportant", wintypes.DWORD),
+    )
+
+
+class _BlendFunction(ctypes.Structure):
+    _fields_ = (
+        ("BlendOp", ctypes.c_ubyte),
+        ("BlendFlags", ctypes.c_ubyte),
+        ("SourceConstantAlpha", ctypes.c_ubyte),
+        ("AlphaFormat", ctypes.c_ubyte),
+    )
 
 
 class RecordingOverlay:
@@ -95,6 +139,7 @@ class RecordingOverlay:
         view_factory: Callable[[tk.Misc], OverlayWindow] | None = None,
         clock: Callable[[], float] = time.monotonic,
         on_cancel: Callable[[int | None], None] | None = None,
+        audio_source: Callable[[int], list[np.ndarray]] | None = None,
     ) -> None:
         self._master = master
         self._view_factory = view_factory or OverlayWindow
@@ -109,6 +154,7 @@ class RecordingOverlay:
         self._frame_job: str | None = None
         self._hide_job: str | None = None
         self._on_cancel = on_cancel
+        self._audio_source = audio_source
         self._cancelled_at: float | None = None
 
     def cancel(self) -> None:
@@ -197,7 +243,21 @@ class RecordingOverlay:
 
     def _render(self) -> None:
         assert self._view is not None
-        self._view.show(self.state, self._message, self._clock() - self._started_at)
+        levels = self._read_levels() if self.state == RECORDING else []
+        self._view.show(
+            self.state, self._message, self._clock() - self._started_at, levels
+        )
+
+    def _read_levels(self) -> list[float]:
+        """Return recent loudness, or nothing (a row of dots) if it is unreadable."""
+        if self._audio_source is None:
+            return []
+        try:
+            return [audio_level(block) for block in self._audio_source(HISTORY_BARS)]
+        except Exception as exc:
+            self._audio_source = None
+            diagnostics.warning("Overlay audio levels unavailable.", exception=exc)
+            return []
 
     def _hide(self) -> None:
         self.state = HIDDEN
@@ -249,16 +309,8 @@ class OverlayWindow:
         window.withdraw()
         window.overrideredirect(True)
         window.attributes("-topmost", True)
-        window.configure(bg=_TRANSPARENT_KEY)
-        if sys.platform == "win32":
-            window.attributes("-transparentcolor", _TRANSPARENT_KEY)
-
         self._scale = window.winfo_fpixels("1i") / 96
-        self._font = tkfont.Font(root=window, family="Segoe UI", size=10)
-        self._canvas = tk.Canvas(
-            window, bg=_TRANSPARENT_KEY, highlightthickness=0, borderwidth=0
-        )
-        self._canvas.pack(fill="both", expand=True)
+        self._font = _load_font(self._scale)
         window.update_idletasks()
         self._hwnd = _make_passive(window)
         if sys.platform == "win32" and self._hwnd is None:
@@ -271,14 +323,20 @@ class OverlayWindow:
         self._hover = False
         self._tooltip_job: str | None = None
         self._tooltip: tk.Toplevel | None = None
-        self._canvas.bind("<Button-1>", self._on_click)
-        self._canvas.bind("<Motion>", self._on_motion)
-        self._canvas.bind("<Leave>", self._on_leave)
+        # Only platforms without per-pixel transparency show the pill in a widget.
+        self._label: tk.Label | None = None
+        self._photo: ImageTk.PhotoImage | None = None
+        if self._hwnd is None:
+            self._label = tk.Label(window, borderwidth=0)
+            self._label.pack(fill="both", expand=True)
+        window.bind("<Button-1>", self._on_click)
+        window.bind("<Motion>", self._on_motion)
+        window.bind("<Leave>", self._on_leave)
 
     def set_cancel_callback(self, callback: Callable[[], None]) -> None:
         self._cancel_callback = callback
 
-    def _in_cancel(self, event: tk.Event[tk.Canvas]) -> bool:
+    def _in_cancel(self, event: tk.Event[tk.Misc]) -> bool:
         if self._state not in _ANIMATED_STATES or self._geometry is None:
             return False
         width, height = self._geometry[2:]
@@ -286,25 +344,21 @@ class OverlayWindow:
             2 * self._scale <= event.y <= height - 2 * self._scale
         )
 
-    def _on_click(self, event: tk.Event[tk.Canvas]) -> Literal["break"]:
+    def _on_click(self, event: tk.Event[tk.Misc]) -> Literal["break"]:
         if self._in_cancel(event) and self._cancel_callback:
             self._cancel_callback()
         return "break"
 
-    def _on_motion(self, event: tk.Event[tk.Canvas]) -> None:
+    def _on_motion(self, event: tk.Event[tk.Misc]) -> None:
         hover = self._in_cancel(event)
         if hover != self._hover:
             self._hover = hover
-            self._canvas.itemconfigure(
-                "cancel_hover", fill=_TRACK_COLOR if hover else _PILL_COLOR
-            )
             self._clear_tooltip()
             if hover:
                 self._tooltip_job = self._window.after(500, self._show_tooltip)
 
-    def _on_leave(self, event: tk.Event[tk.Canvas] | None = None) -> None:
+    def _on_leave(self, event: tk.Event[tk.Misc] | None = None) -> None:
         self._hover = False
-        self._canvas.itemconfigure("cancel_hover", fill=_PILL_COLOR)
         self._clear_tooltip()
 
     def _clear_tooltip(self) -> None:
@@ -360,25 +414,24 @@ class OverlayWindow:
             # Never fall back to Tk deiconify on Windows, which may steal focus.
             self._clear_tooltip()
 
-    def show(self, state: str, message: str, elapsed: float) -> None:
-        self._state = state
-        if state not in _ANIMATED_STATES:
+    def show(
+        self, state: str, message: str, elapsed: float, levels: Sequence[float] = ()
+    ) -> None:
+        if state != self._state:
+            # A new state can resize the pill, moving the X away from the pointer.
             self._on_leave()
-        text_width = self._font.measure(message) if message else 0
-        width, height = overlay_size(state, text_width, self._scale)
-        self._draw(state, message, elapsed, width, height)
+        self._state = state
+        text_width = math.ceil(self._font.getlength(message)) if message else 0
+        size = overlay_size(state, text_width, self._scale)
+        image = render_pill(
+            state, message, elapsed, levels, size, self._scale, self._font, self._hover
+        )
 
-        if (
-            not self._visible
-            or self._geometry is None
-            or self._geometry[2:] != (width, height)
-        ):
-            x, y = overlay_position(
-                _primary_work_area(self._window), (width, height), self._scale
-            )
-            self._geometry = (x, y, width, height)
-            self._canvas.configure(width=width, height=height)
-            self._window.geometry(f"{width}x{height}+{x}+{y}")
+        if not self._visible or self._geometry is None or self._geometry[2:] != size:
+            x, y = overlay_position(_primary_work_area(self._window), size, self._scale)
+            self._geometry = (x, y, *size)
+            self._window.geometry(f"{size[0]}x{size[1]}+{x}+{y}")
+        self._present(image)
 
         if not self._visible:
             self._show_window()
@@ -415,55 +468,22 @@ class OverlayWindow:
             _SWP_NOMOVE | _SWP_NOSIZE | _SWP_NOACTIVATE | _SWP_SHOWWINDOW,
         )
 
-    def _draw(
-        self, state: str, message: str, elapsed: float, width: int, height: int
-    ) -> None:
-        canvas, scale = self._canvas, self._scale
-        canvas.delete("all")
-        _draw_pill(canvas, width, height)
-        center_y = height / 2
-
-        if state == RECORDING:
-            _draw_bars(canvas, 32 * scale, center_y, elapsed, scale)
-        elif state == PROCESSING:
-            _draw_spinner(canvas, 32 * scale, center_y, elapsed, scale)
-        else:
-            icon_left = _TEXT_PADDING * scale
-            if state == SUCCESS:
-                _draw_checkmark(canvas, icon_left, center_y, scale)
-            elif state in {ERROR, NOTICE}:
-                _draw_warning(canvas, icon_left, center_y, scale)
-            else:
-                _draw_x(canvas, icon_left + 8 * scale, center_y, scale)
-            canvas.create_text(
-                icon_left + (_TEXT_ICON_SIZE + _TEXT_ICON_GAP) * scale,
-                center_y,
-                text=message,
-                anchor="w",
-                fill=_ICON_COLOR,
-                font=self._font,
-            )
-        if state in _ANIMATED_STATES:
-            canvas.create_line(
-                62 * scale, 8 * scale, 62 * scale, height - 8 * scale, fill=_TRACK_COLOR
-            )
-            canvas.create_oval(
-                width - 34 * scale,
-                2 * scale,
-                width - 2 * scale,
-                height - 2 * scale,
-                outline="",
-                fill=_TRACK_COLOR if self._hover else _PILL_COLOR,
-                tags="cancel_hover",
-            )
-            _draw_x(canvas, width - 18 * scale, center_y, scale)
+    def _present(self, image: Image.Image) -> None:
+        assert self._geometry is not None
+        if self._hwnd is not None:
+            _update_layered_window(self._hwnd, image, self._geometry[:2])
+        elif self._label is not None:
+            self._photo = ImageTk.PhotoImage(image, master=self._window)
+            self._label.configure(image=self._photo)
 
 
 def overlay_size(state: str, text_width: int, scale: float) -> tuple[int, int]:
-    """Return the pill's physical size; only text states widen it."""
+    """Return the pill's physical size for ``state``."""
     height = round(_PILL_HEIGHT * scale)
-    if state in _ANIMATED_STATES:
-        return round(_ICON_PILL_WIDTH * scale), height
+    if state == RECORDING:
+        return round(_RECORDING_PILL_WIDTH * scale), height
+    if state == PROCESSING:
+        return round(_PROCESSING_PILL_WIDTH * scale), height
     chrome = (2 * _TEXT_PADDING + _TEXT_ICON_SIZE + _TEXT_ICON_GAP) * scale
     return round(chrome + text_width), height
 
@@ -534,125 +554,267 @@ def _make_passive(window: tk.Toplevel) -> int | None:
         return None
 
 
-def _draw_pill(canvas: tk.Canvas, width: int, height: int) -> None:
-    right = width - 1
-    bottom = height - 1
-    canvas.create_oval(0, 0, bottom, bottom, fill=_PILL_COLOR, outline="")
-    canvas.create_oval(right - bottom, 0, right, bottom, fill=_PILL_COLOR, outline="")
-    canvas.create_rectangle(
-        height / 2, 0, width - height / 2, height, fill=_PILL_COLOR, outline=""
+def _update_layered_window(
+    hwnd: int, image: Image.Image, position: tuple[int, int]
+) -> None:
+    """Show ``image`` as the window's pixels, position, and per-pixel transparency."""
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+    user32.UpdateLayeredWindow.argtypes = [
+        wintypes.HWND,
+        wintypes.HDC,
+        ctypes.POINTER(wintypes.POINT),
+        ctypes.POINTER(wintypes.SIZE),
+        wintypes.HDC,
+        ctypes.POINTER(wintypes.POINT),
+        wintypes.COLORREF,
+        ctypes.POINTER(_BlendFunction),
+        wintypes.DWORD,
+    ]
+    user32.UpdateLayeredWindow.restype = wintypes.BOOL
+    gdi32.CreateCompatibleDC.argtypes = [wintypes.HDC]
+    gdi32.CreateCompatibleDC.restype = wintypes.HDC
+    gdi32.CreateDIBSection.argtypes = [
+        wintypes.HDC,
+        ctypes.POINTER(_BitmapInfoHeader),
+        wintypes.UINT,
+        ctypes.POINTER(ctypes.c_void_p),
+        wintypes.HANDLE,
+        wintypes.DWORD,
+    ]
+    gdi32.CreateDIBSection.restype = wintypes.HBITMAP
+    gdi32.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
+    gdi32.SelectObject.restype = wintypes.HGDIOBJ
+    gdi32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
+    gdi32.DeleteDC.argtypes = [wintypes.HDC]
+
+    width, height = image.size
+    # Windows expects BGRA with color already multiplied by alpha.
+    pixels = image.convert("RGBa").tobytes("raw", "BGRa")
+    header = _BitmapInfoHeader(
+        biSize=ctypes.sizeof(_BitmapInfoHeader),
+        biWidth=width,
+        biHeight=-height,  # Negative means the first row is the top.
+        biPlanes=1,
+        biBitCount=32,
+    )
+    bits = ctypes.c_void_p()
+    memory_dc = gdi32.CreateCompatibleDC(None)
+    bitmap = None
+    previous = None
+    try:
+        bitmap = gdi32.CreateDIBSection(
+            memory_dc, ctypes.byref(header), 0, ctypes.byref(bits), None, 0
+        )
+        if not bitmap or not bits:
+            raise ctypes.WinError(ctypes.get_last_error())
+        ctypes.memmove(bits, pixels, len(pixels))
+        previous = gdi32.SelectObject(memory_dc, bitmap)
+        if not user32.UpdateLayeredWindow(
+            hwnd,
+            None,
+            ctypes.byref(wintypes.POINT(*position)),
+            ctypes.byref(wintypes.SIZE(width, height)),
+            memory_dc,
+            ctypes.byref(wintypes.POINT(0, 0)),
+            0,
+            ctypes.byref(_BlendFunction(0, 0, 255, _AC_SRC_ALPHA)),
+            _ULW_ALPHA,
+        ):
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        if previous:
+            gdi32.SelectObject(memory_dc, previous)
+        if bitmap:
+            gdi32.DeleteObject(bitmap)
+        gdi32.DeleteDC(memory_dc)
+
+
+def _load_font(scale: float) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    size = _FONT_PIXELS * scale
+    try:
+        return ImageFont.truetype("segoeui.ttf", size)
+    except OSError:
+        return ImageFont.load_default(size)
+
+
+def render_pill(
+    state: str,
+    message: str,
+    elapsed: float,
+    levels: Sequence[float],
+    size: tuple[int, int],
+    scale: float,
+    font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
+    hover: bool,
+) -> Image.Image:
+    """Draw the pill with smooth edges on a transparent background."""
+    width, height = (side * _SUPERSAMPLE for side in size)
+    unit = scale * _SUPERSAMPLE
+    center_y = height / 2
+    # Transparent pixels keep the pill color so reduced edges gain no dark fringe.
+    image = Image.new("RGBA", (width, height), (*ImageColor.getrgb(_PILL_COLOR), 0))
+    draw = ImageDraw.Draw(image)
+    draw.rounded_rectangle(
+        (0, 0, width - 1, height - 1), radius=height / 2, fill=_PILL_COLOR
     )
 
+    icon_left = _TEXT_PADDING * unit
+    if state == RECORDING:
+        _draw_history(draw, 67 * unit, center_y, levels, unit)
+    elif state == PROCESSING:
+        _draw_spinner(draw, 32 * unit, center_y, elapsed, unit)
+    elif state == SUCCESS:
+        _draw_checkmark(draw, icon_left, center_y, unit)
+    elif state in {ERROR, NOTICE}:
+        _draw_warning(draw, icon_left, center_y, unit)
+    else:
+        _draw_x(draw, icon_left + 8 * unit, center_y, unit)
 
-def _draw_x(canvas: tk.Canvas, center_x: float, center_y: float, scale: float) -> None:
-    for direction in (-1, 1):
-        canvas.create_line(
-            center_x - 4 * scale,
-            center_y - direction * 4 * scale,
-            center_x + 4 * scale,
-            center_y + direction * 4 * scale,
+    if state in _ANIMATED_STATES:
+        divider_x = width - _CANCEL_WIDTH * unit
+        draw.rectangle(
+            (
+                divider_x - unit / 2,
+                8 * unit,
+                divider_x + unit / 2,
+                height - 8 * unit,
+            ),
+            fill=_TRACK_COLOR,
+        )
+        if hover:
+            _draw_dot(draw, width - 18 * unit, center_y, 16 * unit, _TRACK_COLOR)
+        _draw_x(draw, width - 18 * unit, center_y, unit)
+
+    image = image.reduce(_SUPERSAMPLE)
+    if message:
+        # The font smooths itself, so text is drawn at final size to stay crisp.
+        ImageDraw.Draw(image).text(
+            ((_TEXT_PADDING + _TEXT_ICON_SIZE + _TEXT_ICON_GAP) * scale, size[1] / 2),
+            message,
+            anchor="lm",
             fill=_ICON_COLOR,
-            width=2 * scale,
-            capstyle=tk.ROUND,
+            font=font,
+        )
+    return image
+
+
+def _draw_dot(
+    draw: ImageDraw.ImageDraw, x: float, y: float, radius: float, color: str
+) -> None:
+    draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill=color)
+
+
+def _draw_stroke(
+    draw: ImageDraw.ImageDraw,
+    points: Sequence[tuple[float, float]],
+    width: float,
+    color: str,
+) -> None:
+    """Draw connected lines with round ends and corners."""
+    draw.line(points, fill=color, width=round(width))
+    for x, y in points:
+        _draw_dot(draw, x, y, width / 2, color)
+
+
+def _draw_x(
+    draw: ImageDraw.ImageDraw, center_x: float, center_y: float, scale: float
+) -> None:
+    arm = 4 * scale
+    for direction in (-1, 1):
+        _draw_stroke(
+            draw,
+            [
+                (center_x - arm, center_y - direction * arm),
+                (center_x + arm, center_y + direction * arm),
+            ],
+            2 * scale,
+            _ICON_COLOR,
         )
 
 
-def _draw_bars(
-    canvas: tk.Canvas, center_x: float, center_y: float, elapsed: float, scale: float
+def audio_level(block: np.ndarray) -> float:
+    """Map a block's loudness to 0 (dot) through 1 (full height)."""
+    rms = float(np.sqrt(np.mean(np.square(block))))
+    decibels = 20 * math.log10(max(rms, 1e-7))
+    return min(1.0, max(0.0, (decibels - _LEVEL_FLOOR_DB) / _LEVEL_RANGE_DB))
+
+
+def _draw_history(
+    draw: ImageDraw.ImageDraw,
+    center_x: float,
+    center_y: float,
+    levels: Sequence[float],
+    scale: float,
 ) -> None:
-    """Three rounded bars with a fixed gentle pulse, not driven by audio."""
-    bar_width = 4 * scale
-    spacing = 9 * scale
-    for index in range(3):
-        phase = elapsed * 2 * math.pi / 1.2 - index * 0.8
-        level = 0.5 + 0.5 * math.sin(phase)
-        length = (6 + 12 * level) * scale
-        # Round caps add half the bar width at each end.
-        half = max(0.0, (length - bar_width) / 2)
-        x = center_x + (index - 1) * spacing
-        canvas.create_line(
-            x,
-            center_y - half,
-            x,
-            center_y + half,
-            width=bar_width,
-            capstyle=tk.ROUND,
+    """Draw one bar per audio block, newest on the right; silence is a dot."""
+    radius = 1.5 * scale
+    spacing = 5.5 * scale
+    padded = [0.0] * (HISTORY_BARS - len(levels)) + list(levels)
+    for index, level in enumerate(padded):
+        half = 10.5 * level * scale + radius
+        x = center_x + (index - (HISTORY_BARS - 1) / 2) * spacing
+        draw.rounded_rectangle(
+            (x - radius, center_y - half, x + radius, center_y + half),
+            radius=radius,
             fill=_ICON_COLOR,
         )
 
 
 def _draw_spinner(
-    canvas: tk.Canvas, center_x: float, center_y: float, elapsed: float, scale: float
+    draw: ImageDraw.ImageDraw,
+    center_x: float,
+    center_y: float,
+    elapsed: float,
+    scale: float,
 ) -> None:
-    radius = 8 * scale
-    box = (
-        center_x - radius,
-        center_y - radius,
-        center_x + radius,
-        center_y + radius,
-    )
     line_width = 2.5 * scale
-    canvas.create_oval(*box, outline=_TRACK_COLOR, width=line_width)
-    canvas.create_arc(
-        *box,
-        start=-(elapsed * 400) % 360,
-        extent=100,
-        style=tk.ARC,
-        outline=_ICON_COLOR,
-        width=line_width,
-    )
+    radius = 8 * scale
+    outer = radius + line_width / 2
+    box = (center_x - outer, center_y - outer, center_x + outer, center_y + outer)
+    draw.ellipse(box, outline=_TRACK_COLOR, width=round(line_width))
+    start = (elapsed * 400) % 360
+    draw.arc(box, start, start + 100, fill=_ICON_COLOR, width=round(line_width))
+    for angle in (math.radians(start), math.radians(start + 100)):
+        _draw_dot(
+            draw,
+            center_x + radius * math.cos(angle),
+            center_y + radius * math.sin(angle),
+            line_width / 2,
+            _ICON_COLOR,
+        )
 
 
 def _draw_checkmark(
-    canvas: tk.Canvas, left: float, center_y: float, scale: float
+    draw: ImageDraw.ImageDraw, left: float, center_y: float, scale: float
 ) -> None:
-    canvas.create_line(
+    _draw_stroke(
+        draw,
         [
-            left + 1 * scale,
-            center_y,
-            left + 6 * scale,
-            center_y + 5 * scale,
-            left + 15 * scale,
-            center_y - 5 * scale,
+            (left + 1 * scale, center_y),
+            (left + 6 * scale, center_y + 5 * scale),
+            (left + 15 * scale, center_y - 5 * scale),
         ],
-        width=2.5 * scale,
-        capstyle=tk.ROUND,
-        joinstyle=tk.ROUND,
-        fill=_SUCCESS_COLOR,
+        2.5 * scale,
+        _SUCCESS_COLOR,
     )
 
 
 def _draw_warning(
-    canvas: tk.Canvas, left: float, center_y: float, scale: float
+    draw: ImageDraw.ImageDraw, left: float, center_y: float, scale: float
 ) -> None:
-    canvas.create_polygon(
-        left + 8 * scale,
-        center_y - 7 * scale,
-        left + 16 * scale,
-        center_y + 7 * scale,
-        left,
-        center_y + 7 * scale,
-        fill=_ERROR_COLOR,
-        outline=_ERROR_COLOR,
-        joinstyle=tk.ROUND,
-        width=1.5 * scale,
-    )
+    corners = [
+        (left + 8 * scale, center_y - 7 * scale),
+        (left + 16 * scale, center_y + 7 * scale),
+        (left, center_y + 7 * scale),
+    ]
+    draw.polygon(corners, fill=_ERROR_COLOR)
+    _draw_stroke(draw, [*corners, corners[0]], 1.5 * scale, _ERROR_COLOR)
     mark_x = left + 8 * scale
-    canvas.create_line(
-        mark_x,
-        center_y - 2.5 * scale,
-        mark_x,
-        center_y + 2 * scale,
-        width=2 * scale,
-        capstyle=tk.ROUND,
-        fill=_PILL_COLOR,
+    _draw_stroke(
+        draw,
+        [(mark_x, center_y - 2.5 * scale), (mark_x, center_y + 2 * scale)],
+        2 * scale,
+        _PILL_COLOR,
     )
-    dot = 1.1 * scale
-    canvas.create_oval(
-        mark_x - dot,
-        center_y + 4.5 * scale - dot,
-        mark_x + dot,
-        center_y + 4.5 * scale + dot,
-        fill=_PILL_COLOR,
-        outline="",
-    )
+    _draw_dot(draw, mark_x, center_y + 4.5 * scale, 1.1 * scale, _PILL_COLOR)

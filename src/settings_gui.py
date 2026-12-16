@@ -58,6 +58,8 @@ if TYPE_CHECKING:
     from pathlib import Path
     from types import EllipsisType
 
+    import numpy as np
+
     from .llm_postprocess import OllamaConnectionCheck
     from .settings_schema import SettingMetadata
 
@@ -296,6 +298,7 @@ _NOTICE_TEXT = ("#5D431B", "#F1D8AA")
 _NOTICE_HOVER = ("#F0DCA9", "#57421E")
 
 _overlay_cancel_callback: Callable[[int | None], None] | None = None
+_overlay_audio_source: Callable[[int], list[np.ndarray]] | None = None
 _settings_failure_callback: Callable[[], None] | None = None
 
 
@@ -303,6 +306,19 @@ def set_overlay_cancel_callback(callback: Callable[[int | None], None] | None) -
     """Register cancellation without creating the UI or capturing an old callback."""
     global _overlay_cancel_callback
     _overlay_cancel_callback = callback
+
+
+def set_overlay_audio_source(
+    source: Callable[[int], list[np.ndarray]] | None,
+) -> None:
+    """Register where the overlay reads recent audio blocks for its bars."""
+    global _overlay_audio_source
+    _overlay_audio_source = source
+
+
+def _read_overlay_audio(count: int) -> list[np.ndarray]:
+    source = _overlay_audio_source
+    return source(count) if source is not None else []
 
 
 def set_settings_failure_callback(callback: Callable[[], None] | None) -> None:
@@ -607,7 +623,11 @@ def _run_settings_ui(return_focus: bool = False) -> None:
             # or the first hand-back did not take effect.
             root.after(_FOCUS_RECHECK_MS, _return_foreground, previous_foreground, root)
         service = _SettingsWindowService(root)
-        overlay = RecordingOverlay(root, on_cancel=_dispatch_overlay_cancel)
+        overlay = RecordingOverlay(
+            root,
+            on_cancel=_dispatch_overlay_cancel,
+            audio_source=_read_overlay_audio,
+        )
 
         def process_requests() -> None:
             try:

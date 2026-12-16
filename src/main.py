@@ -154,11 +154,13 @@ class MurmurApp:
         self._shutdown_event = threading.Event()
 
         from .settings_gui import (
+            set_overlay_audio_source,
             set_overlay_cancel_callback,
             set_settings_failure_callback,
         )
 
         set_overlay_cancel_callback(self._on_recording_cancel)
+        set_overlay_audio_source(lambda count: self.recorder.recent_blocks(count))
         # The overlay shares the failed UI thread, so the tray reports this.
         set_settings_failure_callback(
             lambda: self.tray.set_status("Settings unavailable")

@@ -453,6 +453,11 @@ class AudioRecorder:
         with self._lock:
             return self._recording
 
+    def recent_blocks(self, count: int) -> list[np.ndarray]:
+        """Return up to ``count`` of the active recording's newest blocks, unmodified."""
+        with self._lock:
+            return self._audio_data[-count:] if self._recording else []
+
     def _deliver_block(
         self, block: np.ndarray, callback: Callable[[np.ndarray], None]
     ) -> bool:
