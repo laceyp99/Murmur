@@ -170,7 +170,9 @@ The current default values are:
 ```
 
 **Show recording overlay** is on by default. Turning the overlay off suppresses every overlay state, including errors, while
-tray status and content-safe console messages remain.
+tray status and content-safe console messages remain. While recording, the overlay
+reads microphone loudness from memory to draw its bars; loudness is never logged,
+saved, or sent anywhere.
 
 The settings save operation writes a temporary file and replaces the config
 atomically. Windows autostart is stored in the current user's

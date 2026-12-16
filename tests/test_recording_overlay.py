@@ -1,9 +1,11 @@
+import numpy as np
 import pytest
 
 from src import recording_overlay as overlay_module
 from src.recording_overlay import (
     ERROR,
     HIDDEN,
+    HISTORY_BARS,
     NOTICE,
     NOTICE_HIDE_MS,
     PROCESSING,
@@ -12,6 +14,7 @@ from src.recording_overlay import (
     SUCCESS_HIDE_MS,
     SUCCESS_MESSAGE,
     RecordingOverlay,
+    audio_level,
 )
 
 
@@ -49,13 +52,15 @@ class FakeView:
         self.master = master
         self.fail_on_show = fail_on_show
         self.shown = []
+        self.levels = []
         self.hide_calls = 0
         self.destroyed = False
 
-    def show(self, state, message, elapsed):
+    def show(self, state, message, elapsed, levels=()):
         if self.fail_on_show:
             raise RuntimeError("canvas broke")
         self.shown.append((state, message, elapsed))
+        self.levels.append(list(levels))
 
     def hide(self):
         self.hide_calls += 1
@@ -64,7 +69,7 @@ class FakeView:
         self.destroyed = True
 
 
-def make_overlay(**view_options):
+def make_overlay(audio_source=None, **view_options):
     master = FakeMaster()
     views = []
 
@@ -75,7 +80,10 @@ def make_overlay(**view_options):
 
     clock_values = iter(float(tick) for tick in range(1000))
     overlay = RecordingOverlay(
-        master, view_factory=factory, clock=lambda: next(clock_values)
+        master,
+        view_factory=factory,
+        clock=lambda: next(clock_values),
+        audio_source=audio_source,
     )
     return overlay, master, views
 
@@ -94,6 +102,50 @@ def test_recording_shows_bars_and_keeps_animating():
     assert view.shown[1][0] == RECORDING
     assert view.shown[1][2] > view.shown[0][2]
     assert master.delays() == [overlay_module.ANIMATION_FRAME_MS]
+
+
+def test_audio_level_maps_silence_to_zero_and_rises_with_loudness():
+    def tone(amplitude):
+        return np.full((1600, 1), amplitude, dtype=np.float32)
+
+    quiet, normal = audio_level(tone(0.005)), audio_level(tone(0.03))
+
+    assert audio_level(tone(0.0)) == 0.0
+    assert 0.0 < quiet < normal < 1.0
+    assert audio_level(tone(1.0)) == 1.0
+
+
+def test_recording_refreshes_levels_and_processing_stops_reading_audio():
+    blocks = []
+    requested = []
+
+    def source(count):
+        requested.append(count)
+        return blocks[-count:]
+
+    overlay, master, views = make_overlay(audio_source=source)
+    overlay.request(RECORDING, 1)
+    blocks.append(np.full((1600, 1), 1.0, dtype=np.float32))
+    master.fire(overlay_module.ANIMATION_FRAME_MS)
+    overlay.request(PROCESSING, 1)
+
+    assert views[0].levels == [[], [1.0], []]
+    assert requested == [HISTORY_BARS, HISTORY_BARS]
+
+
+def test_level_failure_warns_once_and_keeps_recording_pill(capsys):
+    def source(_count):
+        raise ValueError("private audio detail")
+
+    overlay, master, views = make_overlay(audio_source=source)
+    assert overlay.request(RECORDING, 1)
+    master.fire(overlay_module.ANIMATION_FRAME_MS)
+
+    output = capsys.readouterr().out
+    assert views[0].levels == [[], []]
+    assert overlay.state == RECORDING
+    assert output.count("Overlay audio levels unavailable.") == 1
+    assert "private audio detail" not in output
 
 
 def test_processing_replaces_recording_animation():
@@ -261,18 +313,8 @@ def test_failed_passive_style_destroys_window_instead_of_showing_it(monkeypatch)
 
     window = FakeWindow()
 
-    class FakeCanvas:
-        def pack(self, **_kwargs):
-            pass
-
     monkeypatch.setattr(overlay_module.sys, "platform", "win32")
     monkeypatch.setattr(overlay_module.tk, "Toplevel", lambda _master: window)
-    monkeypatch.setattr(overlay_module.tkfont, "Font", lambda **_kwargs: object())
-    monkeypatch.setattr(
-        overlay_module.tk,
-        "Canvas",
-        lambda *_args, **_kwargs: FakeCanvas(),
-    )
     monkeypatch.setattr(overlay_module, "_make_passive", lambda _window: None)
 
     with pytest.raises(RuntimeError, match="passive"):
@@ -308,14 +350,15 @@ def test_close_cancels_timers_and_destroys_window():
     assert len(views) == 2
 
 
-def test_overlay_size_widens_only_for_text_states():
+def test_overlay_size_fits_each_state_and_scale():
     recording = overlay_module.overlay_size(RECORDING, 0, 1.0)
     processing = overlay_module.overlay_size(PROCESSING, 0, 1.0)
     success = overlay_module.overlay_size(SUCCESS, 120, 1.0)
 
-    assert recording == processing == (100, 36)
+    assert recording == (170, 36)
+    assert processing == (100, 36)
     assert success == (2 * 14 + 16 + 8 + 120, 36)
-    assert overlay_module.overlay_size(RECORDING, 0, 1.5) == (150, 54)
+    assert overlay_module.overlay_size(RECORDING, 0, 1.5) == (255, 54)
 
 
 def test_cancelled_waits_for_workers_and_preserves_minimum_display_time():
@@ -361,6 +404,20 @@ def test_cancel_dispatches_displayed_session_only_while_active():
     assert calls == [4, 5]
 
 
+@pytest.mark.parametrize("state", [RECORDING, PROCESSING, SUCCESS, NOTICE, ERROR])
+def test_rendered_pill_has_smooth_transparent_corners_and_solid_center(state):
+    size = overlay_module.overlay_size(state, 0, 1.25)
+    image = overlay_module.render_pill(
+        state, "", 0.0, [], size, 1.25, overlay_module._load_font(1.25), hover=False
+    )
+    alpha = np.asarray(image)[..., 3]
+
+    assert image.size == size
+    assert alpha[0, 0] == alpha[-1, -1] == 0
+    assert alpha[size[1] // 2, size[0] // 2] == 255
+    assert ((alpha > 0) & (alpha < 255)).any()
+
+
 def test_cancel_hit_target_is_scaled_and_ignores_other_pill_clicks():
     from types import SimpleNamespace
 
@@ -390,6 +447,31 @@ def test_cancel_callback_failure_does_not_disable_ui_or_print_private_text(capsy
     assert "private transcript" not in error
 
 
+def test_state_change_clears_hover_but_redraw_keeps_it(monkeypatch):
+    from types import SimpleNamespace
+
+    view = overlay_module.OverlayWindow.__new__(overlay_module.OverlayWindow)
+    view._state = RECORDING
+    view._scale = 1
+    view._hover = True
+    view._visible = True
+    view._tooltip_job = None
+    view._tooltip = None
+    view._geometry = (0, 0, 170, 36)
+    view._font = overlay_module._load_font(1)
+    view._window = SimpleNamespace(geometry=lambda _value: None)
+    monkeypatch.setattr(view, "_present", lambda _image: None)
+    monkeypatch.setattr(
+        overlay_module, "_primary_work_area", lambda _window: (0, 0, 1920, 1040)
+    )
+
+    view.show(RECORDING, "", 0.1)
+    assert view._hover
+    view.show(PROCESSING, "", 0.0)
+    assert not view._hover
+    assert view._geometry[2:] == (100, 36)
+
+
 def test_animation_redraw_preserves_hover_and_single_tooltip_timer():
     from types import SimpleNamespace
 
@@ -401,14 +483,11 @@ def test_animation_redraw_preserves_hover_and_single_tooltip_timer():
     view._tooltip_job = None
     view._tooltip = None
     view._window = FakeMaster()
-    fills = []
-    view._canvas = SimpleNamespace(itemconfigure=lambda _tag, **kw: fills.append(kw))
     event = SimpleNamespace(x=82, y=18)
     view._on_motion(event)
     view._on_motion(event)
     assert view._hover
     assert view._window.delays() == [500]
-    assert len(fills) == 1
     view._on_leave()
     assert not view._hover
     assert view._window.jobs == {}

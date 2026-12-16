@@ -23,7 +23,7 @@ flowchart LR
     Refresh["Settings Refresh or stopped input"] --> DeferredRefresh["Refresh PortAudio after stream closes"]
     DeferredRefresh --> InputResolver
     Recorder --> CaptureCommit{"Commit capture before cancellation?"}
-    CaptureCommit -->|yes| OverlayRecording["Optional overlay: recording bars"]
+    CaptureCommit -->|yes| OverlayRecording["Optional overlay: loudness bars"]
     OverlayRecording --> LiveWorker["Start live transcription worker"]
     LiveWorker --> LiveVad["Start live VAD worker;<br/>replay buffered opening audio in order"]
     LiveVad --> MediaPause["Optional media check and pause<br/>on a separate thread"]
@@ -254,15 +254,21 @@ is produced.
 ### Recording overlay
 
 When **Show recording overlay** is on, a small dark pill above the primary
-display's taskbar mirrors the session. It never shows transcript text, reads no
-audio levels, and takes no focus. The visible pill absorbs clicks; only its X
-button performs an action. Clicks outside its rounded shape pass through.
+display's taskbar mirrors the session. It never shows transcript text and takes
+no focus. The visible pill absorbs clicks; only its X button performs an action.
+Clicks outside its rounded shape pass through.
+
+While recording, the pill reads microphone loudness to draw about the last two
+seconds as scrolling bars, one per 100 ms of audio with the newest on the right.
+Silence is a row of dots. Loudness is computed locally from the recording
+already in memory, and is never logged, saved, or sent anywhere. If it cannot be
+read, the pill shows dots and recording continues.
 
 | Session moment | Overlay |
 | --- | --- |
 | Preparing, or preparation cancelled before capture commits | No recording pill |
-| Capture started and committed before cancellation | Three gently pulsing bars and X |
-| Capture stopped by hotkey or maximum duration | Loading spinner and X |
+| Capture started and committed before cancellation | Scrolling loudness bars and X |
+| Capture stopped by hotkey or maximum duration | Smaller pill with a loading spinner and X |
 | User cancels before delivery | `Cancelled`, visible until workers finish and for at least 1 second |
 | Exit | Overlay closes; no late recording or result feedback |
 | Final text copied to the clipboard | Checkmark and `Copied to clipboard`, hidden after about 2 seconds |
@@ -356,4 +362,4 @@ so they can delay process exit.
 | Whisper transcription | [`src/transcription.py`](https://github.com/laceyp99/murmur/blob/main/src/transcription.py) | Loads Whisper, resamples and normalizes audio, transcribes segments. |
 | LLM cleanup | [`src/llm_postprocess.py`](https://github.com/laceyp99/murmur/blob/main/src/llm_postprocess.py) | Optional Ollama pass with conservative acceptance checks. |
 | Delivery and persistence | [`src/main.py`](https://github.com/laceyp99/murmur/blob/main/src/main.py) | Copies text, reports the result, and invokes opt-in logging. |
-| Recording overlay | [`src/recording_overlay.py`](https://github.com/laceyp99/murmur/blob/main/src/recording_overlay.py) | Passive status pill; state requests are queued through `src/settings_gui.py`. |
+| Recording overlay | [`src/recording_overlay.py`](https://github.com/laceyp99/murmur/blob/main/src/recording_overlay.py) | Passive status pill with loudness bars; state requests are queued through `src/settings_gui.py`. |

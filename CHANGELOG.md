@@ -7,6 +7,11 @@ Release versions are declared in `pyproject.toml`.
 
 ## [Unreleased]
 
+### Changed
+
+- The recording pill now shows about the last two seconds of microphone loudness as scrolling bars, with a row of dots for silence. Loudness stays in memory and is never logged or saved.
+- The pill, its icons, and its rounded ends are now drawn with smooth edges.
+
 ## [0.2.11] - 2026-12-12
 
 ### Fixed
