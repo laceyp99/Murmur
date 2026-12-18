@@ -39,7 +39,6 @@ def test_tabs_have_expected_order_and_settings():
     assert [setting.key for setting in settings_for_tab("General")] == [
         "microphone",
         "hotkey",
-        "show_recording_overlay",
         "start_with_windows",
         "pause_media_while_recording",
         "keep_microphone_ready",

@@ -37,7 +37,6 @@ DEFAULT_CONFIG = {
     "diagnostic_logging": False,
     "diagnostic_debug": False,
     "enable_statistics": True,
-    "show_recording_overlay": True,
     "start_with_windows": True,
     "pause_media_while_recording": True,
     "keep_microphone_ready": False,
@@ -58,7 +57,6 @@ _BOOLEAN_KEYS = {
     "enable_logging",
     "diagnostic_logging",
     "diagnostic_debug",
-    "show_recording_overlay",
     "start_with_windows",
     "pause_media_while_recording",
     "keep_microphone_ready",
@@ -429,11 +427,6 @@ class Config:
     def vad_silence_duration_ms(self) -> int:
         """Get the silence duration required to close a VAD segment."""
         return self.get("vad_silence_duration_ms", 400)
-
-    @property
-    def show_recording_overlay(self) -> bool:
-        """Get the on-screen recording overlay setting."""
-        return self.get("show_recording_overlay", True)
 
     @property
     def start_with_windows(self) -> bool:

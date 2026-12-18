@@ -63,7 +63,11 @@ sequenceDiagram
     alt Live transcript is usable
         App->>Transcriber: finalize_segment_texts(chunk texts)
         Transcriber-->>App: final text
-        App->>Clipboard: copy_to_clipboard(final text)
+        App->>Clipboard: Copy final text
+        opt Copy failed
+            App->>App: Wait 100 ms
+            App->>Clipboard: Retry once
+        end
     else Live path degraded or empty
         App->>App: recompute from full AudioData
     end

@@ -5,7 +5,7 @@ Everything here runs on the shared CustomTkinter UI thread owned by
 ``settings_gui``. The overlay reflects session state and microphone loudness. It
 reads recent audio from memory only to size the recording bars, never stores or
 logs it, never reads transcript text, and never takes focus. The pill accepts
-cancellation.
+cancellation and clipboard recovery actions.
 """
 
 from __future__ import annotations
@@ -30,6 +30,7 @@ if TYPE_CHECKING:
 HIDDEN = "hidden"
 RECORDING = "recording"
 PROCESSING = "processing"
+RECOVERY = "recovery"
 SUCCESS = "success"
 ERROR = "error"
 # An amber message outside dictation, such as a startup warning.
@@ -55,13 +56,15 @@ _LEVEL_RANGE_DB = _LEVEL_TOP_DB - _LEVEL_FLOOR_DB
 _SESSION_STAGES = {
     RECORDING: 0,
     PROCESSING: 1,
-    SUCCESS: 2,
-    ERROR: 2,
-    NOTICE: 2,
-    CANCELLED: 3,
-    CANCELLED_DONE: 4,
+    RECOVERY: 2,
+    SUCCESS: 3,
+    ERROR: 3,
+    NOTICE: 3,
+    CANCELLED: 4,
+    CANCELLED_DONE: 5,
 }
 _ANIMATED_STATES = frozenset({RECORDING, PROCESSING})
+_Action = Literal["Cancel dictation", "Retry copy", "Discard transcription"]
 
 _TRANSPARENT_KEY = "#010203"
 _PILL_COLOR = "#1c1c1e"
@@ -76,6 +79,7 @@ _RECORDING_PILL_WIDTH = 170
 _PROCESSING_PILL_WIDTH = 100
 # The divider sits this far from the right edge, leaving room for the X.
 _CANCEL_WIDTH = 38
+_ACTION_WIDTH = 36
 _BOTTOM_MARGIN = 16
 _TEXT_PADDING = 14
 _TEXT_ICON_SIZE = 16
@@ -140,6 +144,7 @@ class RecordingOverlay:
         clock: Callable[[], float] = time.monotonic,
         on_cancel: Callable[[int | None], None] | None = None,
         audio_source: Callable[[int], list[np.ndarray]] | None = None,
+        on_recovery: Callable[[int, bool], None] | None = None,
     ) -> None:
         self._master = master
         self._view_factory = view_factory or OverlayWindow
@@ -154,6 +159,7 @@ class RecordingOverlay:
         self._frame_job: str | None = None
         self._hide_job: str | None = None
         self._on_cancel = on_cancel
+        self._on_recovery = on_recovery
         self._audio_source = audio_source
         self._cancelled_at: float | None = None
 
@@ -165,12 +171,21 @@ class RecordingOverlay:
             except Exception as exc:
                 diagnostics.warning("Overlay cancellation failed.", exception=exc)
 
+    def recover(self, retry: bool) -> None:
+        """Retry or discard only the session displayed for recovery."""
+        if self.state != RECOVERY or self._session is None or self._on_recovery is None:
+            return
+        try:
+            self._on_recovery(self._session, retry)
+        except Exception as exc:
+            diagnostics.warning("Clipboard recovery action failed.", exception=exc)
+
     def request(
         self, state: str, session: int | None = None, message: str = ""
     ) -> bool:
         """Show ``state`` for ``session`` unless a newer session or stage owns the overlay.
 
-        ``HIDDEN`` always applies. Returns whether the request was applied.
+        ``HIDDEN`` without a session always applies. Returns whether the request was applied.
         """
         if self._failed:
             return False
@@ -192,6 +207,8 @@ class RecordingOverlay:
 
     def _apply(self, state: str, session: int | None, message: str) -> bool:
         if state == HIDDEN:
+            if session is not None and session != self._session:
+                return False
             self._cancel_jobs()
             self._hide()
             return True
@@ -212,6 +229,8 @@ class RecordingOverlay:
             self._view = self._view_factory(self._master)
             if hasattr(self._view, "set_cancel_callback"):
                 self._view.set_cancel_callback(self.cancel)
+            if self._on_recovery is not None:
+                self._view.set_recovery_callback(self.recover)
         self._session = session
         self._stage = stage
         self.state = state
@@ -234,7 +253,7 @@ class RecordingOverlay:
             elapsed = self._clock() - self._cancelled_at
             remaining = max(0, CANCELLED_HIDE_MS - round(elapsed * 1000))
             self._hide_job = self._master.after(remaining, self._on_hide_timeout)
-        elif state != CANCELLED:
+        elif state not in {CANCELLED, RECOVERY}:
             delay = {SUCCESS: SUCCESS_HIDE_MS, NOTICE: NOTICE_HIDE_MS}.get(
                 state, ERROR_HIDE_MS
             )
@@ -320,7 +339,8 @@ class OverlayWindow:
         self._visible = False
         self._state = HIDDEN
         self._cancel_callback: Callable[[], None] | None = None
-        self._hover = False
+        self._recovery_callback: Callable[[bool], None] | None = None
+        self._hover: _Action | None = None
         self._tooltip_job: str | None = None
         self._tooltip: tk.Toplevel | None = None
         # Only platforms without per-pixel transparency show the pill in a widget.
@@ -336,30 +356,53 @@ class OverlayWindow:
     def set_cancel_callback(self, callback: Callable[[], None]) -> None:
         self._cancel_callback = callback
 
-    def _in_cancel(self, event: tk.Event[tk.Misc]) -> bool:
-        if self._state not in _ANIMATED_STATES or self._geometry is None:
-            return False
+    def set_recovery_callback(self, callback: Callable[[bool], None]) -> None:
+        self._recovery_callback = callback
+
+    def _action_at(self, event: tk.Event[tk.Misc]) -> _Action | None:
+        if self._geometry is None:
+            return None
         width, height = self._geometry[2:]
-        return width - 34 * self._scale <= event.x <= width - 2 * self._scale and (
-            2 * self._scale <= event.y <= height - 2 * self._scale
-        )
+        right = (width - event.x) / self._scale
+        if self._state == RECOVERY and 0 <= event.y < height:
+            if 0 < right <= _ACTION_WIDTH:
+                return "Discard transcription"
+            if _ACTION_WIDTH < right <= 2 * _ACTION_WIDTH:
+                return "Retry copy"
+        if (
+            self._state in _ANIMATED_STATES
+            and 2 <= right <= 34
+            and 2 * self._scale <= event.y <= height - 2 * self._scale
+        ):
+            return "Cancel dictation"
+        return None
 
     def _on_click(self, event: tk.Event[tk.Misc]) -> Literal["break"]:
-        if self._in_cancel(event) and self._cancel_callback:
+        action = self._action_at(event)
+        if action == "Cancel dictation" and self._cancel_callback:
             self._cancel_callback()
+        elif (
+            action in {"Retry copy", "Discard transcription"}
+            and self._recovery_callback
+        ):
+            self._recovery_callback(action == "Retry copy")
         return "break"
 
     def _on_motion(self, event: tk.Event[tk.Misc]) -> None:
-        hover = self._in_cancel(event)
+        self._set_hover(self._action_at(event))
+
+    def _set_hover(self, hover: _Action | None) -> None:
         if hover != self._hover:
             self._hover = hover
             self._clear_tooltip()
+            # Recovery is static, so there is no animation frame to repaint it.
+            if self._state == RECOVERY:
+                self.show(RECOVERY, self._message, 0)
             if hover:
                 self._tooltip_job = self._window.after(500, self._show_tooltip)
 
     def _on_leave(self, event: tk.Event[tk.Misc] | None = None) -> None:
-        self._hover = False
-        self._clear_tooltip()
+        self._set_hover(None)
 
     def _clear_tooltip(self) -> None:
         if self._tooltip_job is not None:
@@ -379,7 +422,7 @@ class OverlayWindow:
 
     def _create_tooltip(self) -> None:
         self._tooltip_job = None
-        if not self._hover or self._state not in _ANIMATED_STATES:
+        if not self._hover:
             return
         tip = self._tooltip = tk.Toplevel(self._window)
         tip.withdraw()
@@ -389,12 +432,15 @@ class OverlayWindow:
             # WS_EX_LAYERED needs layered attributes before Windows paints it.
             tip.attributes("-transparentcolor", _TRANSPARENT_KEY)
         tk.Label(
-            tip, text="Cancel dictation", bg=_PILL_COLOR, fg=_ICON_COLOR, padx=8, pady=4
+            tip, text=self._hover, bg=_PILL_COLOR, fg=_ICON_COLOR, padx=8, pady=4
         ).pack()
         assert self._geometry is not None
         x, y, width, _height = self._geometry
+        tip.update_idletasks()
+        offset = 1.5 if self._hover == "Retry copy" else 0.5
+        center = x + width - round(offset * _ACTION_WIDTH * self._scale)
         tip.geometry(
-            f"+{x + width - round(100 * self._scale)}+{y - round(32 * self._scale)}"
+            f"+{center - tip.winfo_reqwidth() // 2}+{y - tip.winfo_reqheight() - 6}"
         )
         tip.update_idletasks()
         hwnd = _make_passive(tip)
@@ -418,9 +464,10 @@ class OverlayWindow:
         self, state: str, message: str, elapsed: float, levels: Sequence[float] = ()
     ) -> None:
         if state != self._state:
-            # A new state can resize the pill, moving the X away from the pointer.
-            self._on_leave()
+            self._hover = None
+            self._clear_tooltip()
         self._state = state
+        self._message = message
         text_width = math.ceil(self._font.getlength(message)) if message else 0
         size = overlay_size(state, text_width, self._scale)
         image = render_pill(
@@ -438,6 +485,7 @@ class OverlayWindow:
             self._visible = True
 
     def hide(self) -> None:
+        self._state = HIDDEN
         self._on_leave()
         if not self._visible:
             return
@@ -485,6 +533,8 @@ def overlay_size(state: str, text_width: int, scale: float) -> tuple[int, int]:
     if state == PROCESSING:
         return round(_PROCESSING_PILL_WIDTH * scale), height
     chrome = (2 * _TEXT_PADDING + _TEXT_ICON_SIZE + _TEXT_ICON_GAP) * scale
+    if state == RECOVERY:
+        chrome += 2 * _ACTION_WIDTH * scale
     return round(chrome + text_width), height
 
 
@@ -646,7 +696,7 @@ def render_pill(
     size: tuple[int, int],
     scale: float,
     font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
-    hover: bool,
+    hover: _Action | None,
 ) -> Image.Image:
     """Draw the pill with smooth edges on a transparent background."""
     width, height = (side * _SUPERSAMPLE for side in size)
@@ -666,25 +716,31 @@ def render_pill(
         _draw_spinner(draw, 32 * unit, center_y, elapsed, unit)
     elif state == SUCCESS:
         _draw_checkmark(draw, icon_left, center_y, unit)
-    elif state in {ERROR, NOTICE}:
+    elif state in {ERROR, NOTICE, RECOVERY}:
         _draw_warning(draw, icon_left, center_y, unit)
     else:
         _draw_x(draw, icon_left + 8 * unit, center_y, unit)
 
-    if state in _ANIMATED_STATES:
-        divider_x = width - _CANCEL_WIDTH * unit
-        draw.rectangle(
-            (
-                divider_x - unit / 2,
-                8 * unit,
-                divider_x + unit / 2,
-                height - 8 * unit,
-            ),
-            fill=_TRACK_COLOR,
+    if state in _ANIMATED_STATES or state == RECOVERY:
+        dividers = (
+            (_ACTION_WIDTH, 2 * _ACTION_WIDTH)
+            if state == RECOVERY
+            else (_CANCEL_WIDTH,)
         )
+        for offset in dividers:
+            x = width - offset * unit
+            draw.rectangle(
+                (x - unit / 2, 8 * unit, x + unit / 2, height - 8 * unit),
+                fill=_TRACK_COLOR,
+            )
+        close_x = width - _ACTION_WIDTH * unit / 2
+        retry_x = close_x - _ACTION_WIDTH * unit
         if hover:
-            _draw_dot(draw, width - 18 * unit, center_y, 16 * unit, _TRACK_COLOR)
-        _draw_x(draw, width - 18 * unit, center_y, unit)
+            hover_x = retry_x if hover == "Retry copy" else close_x
+            _draw_dot(draw, hover_x, center_y, 16 * unit, _TRACK_COLOR)
+        if state == RECOVERY:
+            _draw_retry(draw, retry_x, center_y, unit)
+        _draw_x(draw, close_x, center_y, unit)
 
     image = image.reduce(_SUPERSAMPLE)
     if message:
@@ -715,6 +771,27 @@ def _draw_stroke(
     draw.line(points, fill=color, width=round(width))
     for x, y in points:
         _draw_dot(draw, x, y, width / 2, color)
+
+
+def _draw_retry(draw: ImageDraw.ImageDraw, x: float, y: float, unit: float) -> None:
+    radius = 6 * unit
+    draw.arc(
+        (x - radius, y - radius, x + radius, y + radius),
+        10,
+        330,
+        fill=_ERROR_COLOR,
+        width=round(1.8 * unit),
+    )
+    _draw_stroke(
+        draw,
+        [
+            (x + unit, y - 2 * unit),
+            (x + 5 * unit, y - 2 * unit),
+            (x + 5 * unit, y - 6 * unit),
+        ],
+        1.8 * unit,
+        _ERROR_COLOR,
+    )
 
 
 def _draw_x(

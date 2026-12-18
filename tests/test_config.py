@@ -25,7 +25,6 @@ def test_config_defaults(tmp_path, monkeypatch):
     assert cfg.ollama_model_name == DEFAULT_OLLAMA_MODEL_NAME
     assert cfg.ollama_timeout_seconds == DEFAULT_OLLAMA_TIMEOUT_SECONDS
     assert cfg.ollama_preload_model is True
-    assert cfg.show_recording_overlay is True
     assert cfg.keep_microphone_ready is False
 
 

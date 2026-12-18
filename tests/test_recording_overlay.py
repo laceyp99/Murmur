@@ -13,6 +13,7 @@ from src.recording_overlay import (
     NOTICE_HIDE_MS,
     PROCESSING,
     RECORDING,
+    RECOVERY,
     SUCCESS,
     SUCCESS_HIDE_MS,
     SUCCESS_MESSAGE,
@@ -58,6 +59,9 @@ class FakeView:
         self.levels = []
         self.hide_calls = 0
         self.destroyed = False
+
+    def set_recovery_callback(self, callback):
+        self.recover = callback
 
     def show(self, state, message, elapsed, levels=()):
         if self.fail_on_show:
@@ -221,6 +225,7 @@ def test_late_events_cannot_hide_or_replace_newer_session():
 
     assert overlay.request(PROCESSING, session=1) is False
     assert overlay.request(ERROR, session=1, message="old") is False
+    assert overlay.request(HIDDEN, session=1) is False
 
     assert overlay.state == RECORDING
     assert views[0].shown[-1][0] == RECORDING
@@ -259,6 +264,35 @@ def test_hidden_request_hides_without_creating_window_first():
 
     assert views[0].hide_calls == 1
     assert master.jobs == {}
+
+
+def test_recovery_persists_until_retry_succeeds_or_app_hides_it():
+    calls = []
+    master = FakeMaster()
+    view = FakeView(master)
+    overlay = RecordingOverlay(
+        master,
+        view_factory=lambda _: view,
+        on_recovery=lambda session, retry: calls.append((session, retry)),
+    )
+    overlay.request(PROCESSING, 4)
+    assert overlay.request(RECOVERY, 4, "Couldn't copy")
+    view.recover(True)
+    assert overlay.request(RECOVERY, 4, "Expires soon")
+    assert view.shown[-1][:2] == (RECOVERY, "Expires soon")
+    assert not master.jobs
+    assert overlay.request(SUCCESS, 4)
+    assert master.delays() == [SUCCESS_HIDE_MS]
+    assert not overlay.request(RECOVERY, 4, "Expires soon")
+    view.recover(False)
+
+    assert overlay.request(RECOVERY, 5, "Couldn't copy")
+    view.recover(False)
+    assert overlay.request(HIDDEN, 5)
+    view.recover(True)
+    assert not master.jobs
+    assert view.hide_calls == 1
+    assert calls == [(4, True), (5, False)]
 
 
 def test_unknown_state_is_ignored_without_disabling_overlay():
@@ -407,11 +441,13 @@ def test_cancel_dispatches_displayed_session_only_while_active():
     assert calls == [4, 5]
 
 
-@pytest.mark.parametrize("state", [RECORDING, PROCESSING, SUCCESS, NOTICE, ERROR])
+@pytest.mark.parametrize(
+    "state", [RECORDING, PROCESSING, SUCCESS, NOTICE, ERROR, RECOVERY]
+)
 def test_rendered_pill_has_smooth_transparent_corners_and_solid_center(state):
     size = overlay_module.overlay_size(state, 0, 1.25)
     image = overlay_module.render_pill(
-        state, "", 0.0, [], size, 1.25, overlay_module._load_font(1.25), hover=False
+        state, "", 0.0, [], size, 1.25, overlay_module._load_font(1.25), hover=None
     )
     alpha = np.asarray(image)[..., 3]
 
@@ -437,6 +473,31 @@ def test_cancel_hit_target_is_scaled_and_ignores_other_pill_clicks():
     assert calls == [True]
 
 
+def test_recovery_targets_repaint_on_hover_and_dispatch_separate_actions():
+    from types import SimpleNamespace
+
+    view = overlay_module.OverlayWindow.__new__(overlay_module.OverlayWindow)
+    view._state = RECOVERY
+    view._scale = 1.5
+    view._geometry = (0, 0, 300, 54)
+    view._window = FakeMaster()
+    view._hover = view._tooltip_job = view._tooltip = None
+    view._message = "Couldn't copy"
+    paints = []
+    view.show = lambda *_args: paints.append(view._hover)
+    actions = []
+    view.set_recovery_callback(actions.append)
+    for x in (191, 192, 245, 246, 299):
+        event = SimpleNamespace(x=x, y=27)
+        view._on_motion(event)
+        view._on_click(event)
+    assert actions == [True, True, False, False]
+    assert view._window.delays() == [500]
+    view._on_leave()
+    assert paints == ["Retry copy", "Discard transcription", None]
+    assert not view._window.jobs
+
+
 def test_cancel_callback_failure_does_not_disable_ui_or_print_private_text(capsys):
     def fail(_session):
         raise ValueError("private transcript")
@@ -456,7 +517,7 @@ def test_state_change_clears_hover_but_redraw_keeps_it(monkeypatch):
     view = overlay_module.OverlayWindow.__new__(overlay_module.OverlayWindow)
     view._state = RECORDING
     view._scale = 1
-    view._hover = True
+    view._hover = "Cancel dictation"
     view._visible = True
     view._tooltip_job = None
     view._tooltip = None
@@ -494,7 +555,7 @@ def test_pill_draws_and_resizes_a_real_windows_window(monkeypatch):
     view._hwnd = hwnd
     view._state = HIDDEN
     view._scale = 1
-    view._hover = False
+    view._hover = None
     view._visible = True
     view._tooltip_job = None
     view._tooltip = None
@@ -524,7 +585,7 @@ def test_animation_redraw_preserves_hover_and_single_tooltip_timer():
     view._state = RECORDING
     view._scale = 1
     view._geometry = (0, 0, 100, 36)
-    view._hover = False
+    view._hover = None
     view._tooltip_job = None
     view._tooltip = None
     view._window = FakeMaster()

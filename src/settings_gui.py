@@ -298,6 +298,7 @@ _NOTICE_TEXT = ("#5D431B", "#F1D8AA")
 _NOTICE_HOVER = ("#F0DCA9", "#57421E")
 
 _overlay_cancel_callback: Callable[[int | None], None] | None = None
+_overlay_recovery_callback: Callable[[int, bool], None] | None = None
 _overlay_audio_source: Callable[[int], list[np.ndarray]] | None = None
 _settings_failure_callback: Callable[[], None] | None = None
 
@@ -306,6 +307,12 @@ def set_overlay_cancel_callback(callback: Callable[[int | None], None] | None) -
     """Register cancellation without creating the UI or capturing an old callback."""
     global _overlay_cancel_callback
     _overlay_cancel_callback = callback
+
+
+def set_overlay_recovery_callback(callback: Callable[[int, bool], None] | None) -> None:
+    """Register how the app handles a retry or discard for a failed session."""
+    global _overlay_recovery_callback
+    _overlay_recovery_callback = callback
 
 
 def set_overlay_audio_source(
@@ -626,6 +633,7 @@ def _run_settings_ui(return_focus: bool = False) -> None:
         overlay = RecordingOverlay(
             root,
             on_cancel=_dispatch_overlay_cancel,
+            on_recovery=_overlay_recovery_callback,
             audio_source=_read_overlay_audio,
         )
 
@@ -792,9 +800,6 @@ class SettingsWindow:
             master=self.root,
             value=str(self.config.language) if self.config.language else "",
         )
-        self.overlay_var = tk.BooleanVar(
-            master=self.root, value=self.config.show_recording_overlay
-        )
         self.logging_var = tk.BooleanVar(
             master=self.root, value=self.config.enable_logging
         )
@@ -833,7 +838,6 @@ class SettingsWindow:
                 "hotkey": self.hotkey_var,
                 "model": self.model_var,
                 "language": self.lang_var,
-                "show_recording_overlay": self.overlay_var,
                 "enable_logging": self.logging_var,
                 "diagnostic_logging": self.diagnostic_logging_var,
                 "diagnostic_debug": self.diagnostic_debug_var,
@@ -851,17 +855,16 @@ class SettingsWindow:
         general = tab_contents["General"]
         self._add_microphone_row(general, 0)
         self._add_text_row(general, 1, "Hotkey", self.hotkey_var, stacked=True)
-        self._add_switch(general, 2, "Show recording overlay", self.overlay_var)
-        self._add_switch(general, 3, "Start with Windows", self.autostart_var)
+        self._add_switch(general, 2, "Start with Windows", self.autostart_var)
         self._add_switch(
             general,
-            4,
+            3,
             "Pause media while recording",
             self.pause_media_var,
         )
         self._add_switch(
             general,
-            5,
+            4,
             "Keep microphone ready",
             self.keep_microphone_ready_var,
         )
@@ -1916,7 +1919,6 @@ class SettingsWindow:
             )
             updated_values["logging_consent_source"] = "settings"
 
-        old_overlay_enabled = self.config.show_recording_overlay
         if not self._apply_settings(updated_values):
             return
 
@@ -1937,9 +1939,6 @@ class SettingsWindow:
                     "Restart murmur to apply this setting.",
                     parent=self.root,
                 )
-
-        if old_overlay_enabled and not updated_values["show_recording_overlay"]:
-            close_overlay()
 
         self.logger.set_enabled(new_logging)
 
@@ -2006,7 +2005,6 @@ class SettingsWindow:
             if hasattr(self, "_microphone_choices")
             else self.config.get("microphone"),
             "language": lang,
-            "show_recording_overlay": self.overlay_var.get(),
             "enable_logging": self.logging_var.get(),
             "diagnostic_logging": self.diagnostic_logging_var.get(),
             "diagnostic_debug": self.diagnostic_debug_var.get(),

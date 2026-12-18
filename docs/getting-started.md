@@ -268,11 +268,10 @@ failure stops startup.
 2. Press `Ctrl+Shift+Space` (or the configured hotkey) to start a recording.
 3. Wait for the pill's row of dots above the taskbar, then speak normally. The
    dots become bars that follow your voice.
-   If the overlay is disabled, wait for `Recording...` in the tray menu.
 4. Press the hotkey again to stop. The pill switches to a loading spinner.
    The configured maximum duration also stops recording automatically.
-5. Wait for processing to finish and the text to be copied. With the overlay
-   enabled, the pill shows `Copied to clipboard`.
+5. Wait for `Copied to clipboard`. If the pill says `Couldn't copy`, click the
+   clockwise arrow to [retry the copy](troubleshooting.md#clipboard-copy-failed).
 6. Paste with `Ctrl+V` in the target application.
 
 Pauses in your speech do not stop the recording; use the hotkey when you are done.
@@ -309,9 +308,11 @@ caveat, the pill names it for about 2 seconds:
 | `Copied without cleanup` | Ollama cleanup failed or was unavailable, so you got the locally cleaned text. |
 
 Review the text before pasting after any of these. Missing audio cannot be
-recovered by offline transcription. Amber errors, such as
-`Couldn't copy to clipboard`, mean nothing was copied and hide after about 3
-seconds.
+recovered by offline transcription. Most amber errors disappear after about
+three seconds. **Couldn't copy** stays available for up to five minutes. Hover
+over the arrow for **Retry copy** or the X for **Discard transcription**.
+If you start recording again, use **Retry last copy** in the tray before
+the next transcript reaches the clipboard step.
 
 If your saved hotkey is invalid or another app already uses it, murmur switches to
 `ctrl+shift+space` at startup. An amber pill shows `Hotkey reset to
@@ -323,11 +324,8 @@ If your first words get cut off, turn on **Settings > General > Keep microphone
 ready** and restart. Optional media pausing runs after capture starts, so a
 little background playback may enter the opening audio.
 
-The overlay does not take focus. Turn it off with **Settings > General > Show
-recording overlay**. With it disabled, the tray status changes from
-`Preparing...` to `Recording...` when capture starts. A startup hotkey reset
-still appears in the Settings banner. Copy caveats and errors appear in the
-console. For background troubleshooting, enable
+The overlay stays enabled and leaves focus in your application. For background
+troubleshooting, enable
 [diagnostic logs](settings-and-privacy.md#diagnostic-logs) before reproducing the issue.
 
 ## Development checks

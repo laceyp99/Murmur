@@ -3,7 +3,7 @@
 murmur exposes user-facing settings through the **Settings** item in the
 system-tray menu. The window is owned by a persistent CustomTkinter UI thread;
 the tray callback places a request on that thread instead of creating a second
-independent UI loop. The same thread draws the optional
+independent UI loop. The same thread draws the
 [recording overlay](pipeline.md#recording-overlay).
 
 ## Settings workflow
@@ -48,7 +48,7 @@ flowchart LR
 
 | Tab | Controls | Runtime effect |
 | --- | --- | --- |
-| General | Hotkey, microphone, keep microphone ready, recording overlay, Windows startup, media pause | Microphone preference applies at the next recording without restart. Hotkey registration and keeping the microphone ready require restart; the overlay, media pause, and startup settings apply without a restart. |
+| General | Hotkey, microphone, keep microphone ready, Windows startup, media pause | Microphone preference applies at the next recording without restart. Hotkey registration and keeping the microphone ready require restart. Media pause and startup settings apply without a restart. |
 | VAD | Aggressiveness, speech padding, silence-to-stop duration | Applied to the VAD workers created for recordings; the UI requests a restart after changes. |
 | Transcription | Whisper model, device, language, maximum recording duration | Used by startup-created recorder/transcriber components; restart after changes. |
 | LLM Cleanup | Enablement, endpoint, model, timeout, preload, connection test | The final pass is optional; endpoint/model/preload changes require restart according to the UI notice. |
@@ -155,7 +155,6 @@ The current default values are:
   "diagnostic_logging": false,
   "diagnostic_debug": false,
   "enable_statistics": true,
-  "show_recording_overlay": true,
   "start_with_windows": true,
   "pause_media_while_recording": true,
   "logging_consent_updated_at": null,
@@ -169,10 +168,13 @@ The current default values are:
 }
 ```
 
-**Show recording overlay** is on by default. Turning the overlay off suppresses every overlay state, including errors, while
-tray status and content-safe console messages remain. While recording, the overlay
-reads microphone loudness from memory to draw its bars; loudness is never logged,
-saved, or sent anywhere.
+The recording overlay is always enabled. Murmur ignores the old
+`show_recording_overlay` setting. It draws the bars from microphone loudness
+in memory and never logs, saves, or sends those levels.
+
+After a [failed copy](troubleshooting.md#clipboard-copy-failed), Murmur holds
+one transcript in memory for up to five minutes so you can retry. Only opt-in
+training data logging saves a separate copy to disk.
 
 The settings save operation writes a temporary file and replaces the config
 atomically. Windows autostart is stored in the current user's
@@ -230,7 +232,7 @@ enabled. The logger runs after the clipboard attempt and writes:
 
 ```mermaid
 flowchart TB
-    Transcript["Non-empty final transcript"] --> Clipboard["Attempt clipboard copy"]
+    Transcript["Non-empty final transcript"] --> Clipboard["Try copying, retry once on failure"]
     Clipboard --> LogDecision{"Training logging enabled?"}
     LogDecision -->|no| Discard["Do not persist audio or transcript"]
     LogDecision -->|yes| Audio["Write mono 16-bit WAV at configured sample rate"]
@@ -338,7 +340,8 @@ sessions are reconciled.
 
 ### Reading the measurements
 
-- Success means non-empty text reached the clipboard. The success rate is
+- Success means non-empty text reached the clipboard on the initial attempt
+  or automatic retry. A manual retry leaves that result unchanged. The success rate is
   successes divided by successes plus failures. Cancelled, no-speech,
   interrupted, and active sessions are shown separately and excluded.
 - No captured frames without a capture error counts as no-speech. A startup or

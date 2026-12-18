@@ -23,11 +23,19 @@
 
 ### Clipboard copy failed
 
-- Retry the recording if you still need the transcript on your clipboard.
-- When training-data logging is disabled, murmur does not store the transcript
-  for recovery.
-- When logging is enabled and saving succeeds, the transcript remains in the
-  local training-data area even if clipboard copy fails.
+If the amber pill says **Couldn't copy**, Murmur has already retried once.
+Click the clockwise arrow (**Retry copy**) or choose **Retry last copy** from
+the tray menu. Each click tries once. After a successful copy, paste with
+`Ctrl+V`. To give up the saved retry, click **X** (**Discard transcription**).
+
+Murmur keeps one failed transcript in memory for up to five minutes. The pill
+warns you with 30 seconds left. Starting a recording replaces the pill, but
+the tray option stays available until the next non-empty transcript reaches
+the clipboard step, the retry succeeds, you discard it, time runs out, or you
+exit Murmur.
+
+If you enabled training data logging, a successful log write keeps a separate
+local copy even after you discard the retry.
 
 ### There is a short pause after stopping
 
