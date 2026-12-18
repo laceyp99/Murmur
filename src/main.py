@@ -7,6 +7,7 @@ import contextlib
 import sys
 import threading
 import time
+from dataclasses import dataclass, field
 from typing import Literal
 
 from . import diagnostics, updater
@@ -32,6 +33,10 @@ from .recording_overlay import (
     NOTICE,
     PROCESSING,
     RECORDING,
+    RECOVERY,
+    RECOVERY_EXPIRES,
+    RECOVERY_FAILED,
+    RECOVERY_RETRY_FAILED,
     SUCCESS,
 )
 from .session import Session, Stage
@@ -58,7 +63,8 @@ OVERLAY_START_FAILED = "Couldn't start recording"
 OVERLAY_NO_AUDIO = "No audio captured"
 OVERLAY_NO_SPEECH = "No speech detected"
 OVERLAY_TRANSCRIPTION_FAILED = "Transcription failed"
-OVERLAY_CLIPBOARD_FAILED = "Couldn't copy to clipboard"
+COPY_RECOVERY_SECONDS = 15
+COPY_WARNING_SECONDS = 5
 OVERLAY_AUDIO_INCOMPLETE = "Copied; some audio lost"
 OVERLAY_COPIED_MIC_LOST = "Copied; mic disconnected"
 OVERLAY_COPIED_NO_CLEANUP = "Copied without cleanup"
@@ -86,6 +92,16 @@ def _copied_message(
     return ""
 
 
+@dataclass
+class _PendingCopy:
+    session_id: int
+    text: str = field(repr=False)
+    success_message: str
+    cleared: threading.Event = field(default_factory=threading.Event)
+    retrying: bool = False
+    expired: bool = False
+
+
 class MurmurApp:
     """
     Main application class that coordinates all components.
@@ -102,7 +118,7 @@ class MurmurApp:
     _session: Session | None = None
     # Last id handed out; the overlay compares ids to drop late older requests.
     _last_session_id = 0
-    _overlay_shown = False
+    _pending_copy: _PendingCopy | None = None
 
     def __init__(self, preload_model: bool = True) -> None:
         """
@@ -156,10 +172,12 @@ class MurmurApp:
         from .settings_gui import (
             set_overlay_audio_source,
             set_overlay_cancel_callback,
+            set_overlay_recovery_callback,
             set_settings_failure_callback,
         )
 
         set_overlay_cancel_callback(self._on_recording_cancel)
+        set_overlay_recovery_callback(self._on_recovery)
         set_overlay_audio_source(lambda count: self.recorder.recent_blocks(count))
         # The overlay shares the failed UI thread, so the tray reports this.
         set_settings_failure_callback(
@@ -364,6 +382,7 @@ class MurmurApp:
         self._close_overlay()
         self.hotkey_manager.stop_requests()
         with self._recording_stop_lock:
+            self._clear_pending_copy()
             session = self._session
             if session is not None and session.cancellable:
                 session.cancelled.set()
@@ -415,6 +434,8 @@ class MurmurApp:
         with self._recording_stop_lock:
             if self._startup_abandoned(request):
                 return
+            if self._pending_copy is not None:
+                self._dismiss_copy()
             self._last_session_id += 1
             session = Session(self._last_session_id, request)
             self._session = session
@@ -1009,6 +1030,8 @@ class MurmurApp:
 
         clipboard_started = time.perf_counter()
         copied = copy_to_clipboard(text)
+        if not copied and not self._shutdown_event.wait(0.1):
+            copied = copy_to_clipboard(text)
         runtime = time.perf_counter() - finalization_started_at
         self._stats(
             "stage",
@@ -1044,31 +1067,104 @@ class MurmurApp:
             return
 
         diagnostics.error("Finalized; failed to copy to clipboard.", elapsed_s=runtime)
-        self._show_overlay(ERROR, OVERLAY_CLIPBOARD_FAILED)
+        self._offer_copy_retry(
+            session.id, text, _copied_message(session, audio_data, transcript)
+        )
         self._log_live_segment_metrics(live_segment_metrics)
         if log_entry is not None:
             diagnostics.info("The transcript was saved to training data.")
 
+    def _clear_pending_copy(self) -> None:
+        """Called under the session lock. Wake the expiry worker immediately."""
+        if self._pending_copy is not None:
+            self._pending_copy.cleared.set()
+            self._pending_copy = None
+
+    def _offer_copy_retry(self, session_id: int, text: str, message: str) -> None:
+        with self._recording_stop_lock:
+            if self._shutdown_event.is_set():
+                return
+            pending = _PendingCopy(session_id, text, message)
+            self._pending_copy = pending
+            self._show_overlay(RECOVERY, RECOVERY_FAILED)
+            threading.Thread(
+                target=self._expire_copy,
+                args=(session_id, pending.cleared),
+                daemon=True,
+            ).start()
+
+    def _expire_copy(self, session_id: int, cleared: threading.Event) -> None:
+        if cleared.wait(COPY_RECOVERY_SECONDS - COPY_WARNING_SECONDS):
+            return
+        with self._recording_stop_lock:
+            if (
+                self._pending_copy is None
+                or self._pending_copy.session_id != session_id
+            ):
+                return
+            self._show_overlay(RECOVERY, RECOVERY_EXPIRES)
+        if not cleared.wait(COPY_WARNING_SECONDS):
+            with self._recording_stop_lock:
+                if cleared.is_set() or self._pending_copy is None:
+                    return
+                # A retry accepted before expiry owns the final result.
+                if self._pending_copy.retrying:
+                    self._pending_copy.expired = True
+                else:
+                    self._dismiss_copy()
+
+    def _dismiss_copy(self) -> None:
+        self._clear_pending_copy()
+        self._show_overlay(HIDDEN)
+
+    def _on_recovery(self, session_id: int, retry: bool) -> None:
+        """Handle the pill without blocking its UI on Windows."""
+        with self._recording_stop_lock:
+            pending = self._pending_copy
+            if pending is None or pending.session_id != session_id:
+                return
+            # Windows cannot cancel a clipboard write. Keep its result visible.
+            if pending.retrying:
+                return
+            if not retry:
+                self._dismiss_copy()
+                return
+            pending.retrying = True
+            threading.Thread(
+                target=self._retry_copy, args=(session_id,), daemon=True
+            ).start()
+
+    def _retry_copy(self, session_id: int) -> None:
+        # Serialize with delivery so a late retry cannot overwrite a newer copy.
+        with self._lifecycle_lock:
+            pending = self._pending_copy
+            if (
+                pending is None
+                or pending.session_id != session_id
+                or self._shutdown_event.is_set()
+            ):
+                return
+            copied = copy_to_clipboard(pending.text)
+            with self._recording_stop_lock:
+                if self._pending_copy is not pending:
+                    return
+                pending.retrying = False
+                if copied:
+                    self._clear_pending_copy()
+                    self._show_overlay(SUCCESS, pending.success_message)
+                elif pending.expired:
+                    self._dismiss_copy()
+                else:
+                    self._show_overlay(RECOVERY, RECOVERY_RETRY_FAILED)
+
     def _show_overlay(self, state: str, message: str = "") -> None:
-        """Mirror session state in the optional overlay without affecting dictation."""
+        """Mirror session state without affecting dictation."""
         try:
             if self._shutdown_event.is_set():
                 return
-            if not self.config.show_recording_overlay:
-                # Clear anything shown before the setting was switched off.
-                if self._overlay_shown:
-                    self._overlay_shown = False
-                    self._close_overlay()
-                return
-
             from .settings_gui import request_overlay_state
 
-            if state != HIDDEN:
-                self._overlay_shown = True
-            session = self._session
-            request_overlay_state(
-                state, session.id if session is not None else 0, message
-            )
+            request_overlay_state(state, self._last_session_id, message)
         except Exception:
             diagnostics.error("Recording overlay request failed.")
 

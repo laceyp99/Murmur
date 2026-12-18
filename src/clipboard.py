@@ -13,9 +13,6 @@ class ClipboardManager:
     Manages clipboard operations for copying transcribed text.
     """
 
-    def __init__(self) -> None:
-        self._last_copied: str | None = None
-
     def copy(self, text: str) -> bool:
         """
         Copy text to the system clipboard.
@@ -31,15 +28,10 @@ class ClipboardManager:
 
         try:
             pyperclip.copy(text)
-            self._last_copied = text
             return True
         except Exception as exc:
             diagnostics.error("Failed to copy to clipboard.", exception=exc)
             return False
-
-    def get_last_copied(self) -> str | None:
-        """Get the last text that was copied."""
-        return self._last_copied
 
     def get_current(self) -> str | None:
         """Get the current clipboard content."""

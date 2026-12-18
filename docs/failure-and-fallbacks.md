@@ -90,19 +90,30 @@ chances to produce useful text:
 
 ## Clipboard And Logging Outcomes
 
-Finalization can still succeed even if clipboard copy fails. In that case,
-murmur reports the copy failure in the console, any enabled diagnostic file
-and the optional recording overlay. The training logger runs after the clipboard attempt, so
-if training data logging is enabled and the log write succeeds, the transcript
-and source audio are still saved locally in the opt-in training-data area.
+If the first copy fails, Murmur waits 100 ms and tries once more. On Windows,
+the clipboard library can also wait during each attempt. If both attempts
+fail, Murmur offers [manual recovery](troubleshooting.md#clipboard-copy-failed)
+and reports the failure without transcript text in diagnostics.
+
+Statistics and opt-in training data logging use the outcome after automatic
+delivery. A manual retry only attempts to copy the saved text. It does not
+change statistics or save another training example.
 
 ```mermaid
-flowchart LR
-    FinalText["Non-empty final transcript"] --> Clipboard{"Clipboard copy succeeds?"}
-    Clipboard -->|yes| NotifyCopied["Notify copied"]
-    Clipboard -->|no| NotifyCopyFailed["Notify copy failed"]
-    Clipboard --> Logging{"Training data logging enabled?"}
-    Clipboard -.-> Stats["Content free delivery outcome"]
+flowchart TD
+    FinalText["Non-empty final transcript"] --> Clipboard{"Copy succeeds?"}
+    Clipboard -->|no| Retry{"Retry after 100 ms succeeds?"}
+    Clipboard -->|yes| Copied["Show copied"]
+    Retry -->|yes| Copied
+    Retry -->|no| Failed["Offer retry for up to 15 seconds"]
+    Failed -->|each click| Manual{"Copy succeeds?"}
+    Manual -->|yes| Clear["Clear pending text"]
+    Manual -->|no| Keep["Keep original expiry"]
+    Failed -->|discard, expiry, exit or next dictation| Clear
+    Copied --> Outcome["Record automatic delivery outcome"]
+    Failed --> Outcome
+    Outcome --> Logging{"Training data logging enabled?"}
+    Outcome -.-> Stats["Content free delivery outcome"]
     Stats --> Worker["Optional statistics worker"]
     Logging -->|yes| SaveLog["Save WAV and JSONL metadata"]
     Logging -->|no| SkipLog["Do not persist transcript or audio"]

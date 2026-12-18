@@ -311,7 +311,6 @@ def test_collection_applies_only_after_successful_save(window, monkeypatch, fail
         "model": "model",
         "device": "device",
         "lang": "language",
-        "overlay": "show_recording_overlay",
         "logging": "enable_logging",
         "diagnostic_logging": "diagnostic_logging",
         "diagnostic_debug": "diagnostic_debug",

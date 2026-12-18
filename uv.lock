@@ -824,7 +824,7 @@ wheels = [
 
 [[package]]
 name = "murmur"
-version = "0.2.12"
+version = "0.2.13"
 source = { editable = "." }
 default-groups = ["cpu"]
 dependencies = [

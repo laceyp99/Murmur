@@ -111,7 +111,6 @@ class FakeConfig:
     def __init__(self):
         self.enable_logging = False
         self.start_with_windows = False
-        self.show_recording_overlay = True
         self.set_calls = []
         self.startup_notice = None
         self.consume_calls = 0
@@ -147,7 +146,6 @@ def autostart_window(monkeypatch):
         "model": "model",
         "device": "device",
         "lang": "language",
-        "overlay": "show_recording_overlay",
         "logging": "enable_logging",
         "diagnostic_logging": "diagnostic_logging",
         "diagnostic_debug": "diagnostic_debug",
@@ -1061,10 +1059,6 @@ def test_save_stamps_logging_consent_and_enables_logger(monkeypatch):
     logger = FakeLogger()
     set_autostart_calls = []
     info_calls = []
-    close_calls = []
-    monkeypatch.setattr(
-        settings_module, "close_overlay", lambda: close_calls.append(True)
-    )
 
     monkeypatch.setattr(settings_module, "get_config", lambda: config)
     monkeypatch.setattr(settings_module, "get_logger", lambda: logger)
@@ -1102,7 +1096,6 @@ def test_save_stamps_logging_consent_and_enables_logger(monkeypatch):
     window.model_var = FakeValue("small")
     window.device_var = FakeValue("cpu")
     window.lang_var = FakeValue("")
-    window.overlay_var = FakeValue(False)
     window.logging_var = FakeValue(True)
     window.diagnostic_logging_var = FakeValue(False)
     window.diagnostic_debug_var = FakeValue(False)
@@ -1127,7 +1120,6 @@ def test_save_stamps_logging_consent_and_enables_logger(monkeypatch):
         ("device", "cpu"),
         ("microphone", None),
         ("language", None),
-        ("show_recording_overlay", False),
         ("enable_logging", True),
         ("diagnostic_logging", False),
         ("diagnostic_debug", False),
@@ -1147,7 +1139,6 @@ def test_save_stamps_logging_consent_and_enables_logger(monkeypatch):
         ("logging_consent_source", "settings"),
     ]
     assert logger.enabled_calls == [True]
-    assert close_calls == [True]
     assert set_autostart_calls == [True]
     assert len(info_calls) == 1
     assert "Device" in info_calls[0][0][1]
@@ -1188,7 +1179,6 @@ def test_save_rejects_invalid_hotkey_without_persisting_changes(monkeypatch):
     window.model_var = FakeValue("small")
     window.device_var = FakeValue("cpu")
     window.lang_var = FakeValue("")
-    window.overlay_var = FakeValue(True)
     window.logging_var = FakeValue(False)
     window.diagnostic_logging_var = FakeValue(False)
     window.diagnostic_debug_var = FakeValue(False)
@@ -1238,7 +1228,6 @@ def test_save_rejects_non_numeric_setting_and_restores_persisted_value(monkeypat
     window.model_var = FakeValue("small")
     window.device_var = FakeValue("cpu")
     window.lang_var = FakeValue("")
-    window.overlay_var = FakeValue(True)
     window.logging_var = FakeValue(False)
     window.diagnostic_logging_var = FakeValue(False)
     window.diagnostic_debug_var = FakeValue(False)
@@ -1320,7 +1309,6 @@ def test_save_rejects_non_finite_numeric_setting(monkeypatch):
     window.model_var = FakeValue("small")
     window.device_var = FakeValue("cpu")
     window.lang_var = FakeValue("")
-    window.overlay_var = FakeValue(True)
     window.logging_var = FakeValue(False)
     window.diagnostic_logging_var = FakeValue(False)
     window.diagnostic_debug_var = FakeValue(False)
@@ -1377,7 +1365,6 @@ def test_save_rejects_blank_ollama_settings_when_cleanup_enabled(
     window.model_var = FakeValue("small")
     window.device_var = FakeValue("cpu")
     window.lang_var = FakeValue("")
-    window.overlay_var = FakeValue(True)
     window.logging_var = FakeValue(False)
     window.diagnostic_logging_var = FakeValue(False)
     window.diagnostic_debug_var = FakeValue(False)
@@ -1495,7 +1482,6 @@ def test_save_accepts_supported_or_auto_detect_language(monkeypatch, language):
     window.model_var = FakeValue("small")
     window.device_var = FakeValue("cpu")
     window.lang_var = FakeValue(language)
-    window.overlay_var = FakeValue(True)
     window.logging_var = FakeValue(False)
     window.diagnostic_logging_var = FakeValue(False)
     window.diagnostic_debug_var = FakeValue(False)

@@ -7,6 +7,17 @@ Release versions are declared in `pyproject.toml`.
 
 ## [Unreleased]
 
+## [0.2.13] - 2026-12-17
+
+### Added
+
+- If copying fails, murmur tries once more after 100 ms. If both attempts fail, click the circular arrow on the recording pill. The X discards the pending text.
+- You have 15 seconds to retry a failed copy. A retry already underway can finish after the deadline. Recovery ends when you copy successfully, discard the text, exit murmur, or start a new dictation.
+
+### Changed
+
+- The recording pill is now always enabled so copy failures and recovery controls stay visible. The previous setting to hide it no longer applies.
+
 ## [0.2.12] - 2026-12-15
 
 ### Added

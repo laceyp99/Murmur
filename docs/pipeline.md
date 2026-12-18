@@ -23,7 +23,7 @@ flowchart LR
     Refresh["Settings Refresh or stopped input"] --> DeferredRefresh["Refresh PortAudio after stream closes"]
     DeferredRefresh --> InputResolver
     Recorder --> CaptureCommit{"Commit capture before cancellation?"}
-    CaptureCommit -->|yes| OverlayRecording["Optional overlay: loudness bars"]
+    CaptureCommit -->|yes| OverlayRecording["Show loudness bars"]
     OverlayRecording --> LiveWorker["Start live transcription worker"]
     LiveWorker --> LiveVad["Start live VAD worker;<br/>replay buffered opening audio in order"]
     LiveVad --> MediaPause["Optional media check and pause<br/>on a separate thread"]
@@ -55,7 +55,7 @@ flowchart LR
 
     HotkeyStop["Second press after capture starts"] --> AppStop["MurmurApp._on_recording_stop"]
     AppStop --> StopRecorder["Stop recorder and return AudioData"]
-    StopRecorder --> OverlayProcessing["Optional overlay: processing loader"]
+    StopRecorder --> OverlayProcessing["Show processing spinner"]
     StopRecorder --> StopLive["Stop and drain live workers"]
     StopLive --> LiveDecision{"Live path healthy and non-empty?"}
     Accumulator --> LiveDecision
@@ -72,12 +72,12 @@ flowchart LR
 
     LiveCleanup --> ClaimDelivery{"Claim delivery before cancellation?"}
     OfflineCleanup --> ClaimDelivery
-    ClaimDelivery -->|yes| Clipboard["Copy final text to clipboard"]
+    ClaimDelivery -->|yes| Clipboard["Copy final text, retry once on failure"]
     ClaimDelivery -->|no| Discard
     Clipboard --> Notify["Report result and timing"]
     Notify --> Diagnostics["Console and optional rotating diagnostics"]
     Clipboard --> Training["Optional training data after copy attempt"]
-    Clipboard --> OverlayResult["Optional overlay: copied or short error"]
+    Clipboard --> OverlayResult["Show copy result or retry controls"]
     AppStart -.-> Stats["Content free session statistics"]
     Clipboard -.-> Stats
     Stats --> StatsQueue["Bounded background SQLite writer"]
@@ -253,10 +253,9 @@ is produced.
 
 ### Recording overlay
 
-When **Show recording overlay** is on, a small dark pill above the primary
-display's taskbar mirrors the session. It never shows transcript text and takes
-no focus. The visible pill absorbs clicks; only its X button performs an action.
-Clicks outside its rounded shape pass through.
+A small dark pill above the primary display's taskbar mirrors each session.
+It never shows transcript text or takes focus. Buttons show a circular
+highlight on hover. Clicks outside the rounded pill pass through.
 
 While recording, the pill reads microphone loudness to draw about the last two
 seconds as scrolling bars, one per 100 ms of audio with the newest on the right.
@@ -273,7 +272,12 @@ read, the pill shows dots and recording continues.
 | Exit | Overlay closes; no late recording or result feedback |
 | Final text copied to the clipboard | Checkmark and `Copied to clipboard`, hidden after about 2 seconds |
 | Final text copied after input overflow | Warning symbol and `Copied; some audio lost`, hidden after about 3 seconds |
-| Start failure, no audio, no speech, transcription failure, or clipboard failure | Warning symbol and a fixed short message, hidden after about 3 seconds |
+| Both clipboard attempts failed | Amber `Couldn't copy` with a clockwise arrow (**Retry copy**) and **X** (**Discard transcription**) |
+| Start failure, no audio, no speech, or transcription failure | Warning symbol and a fixed short message, hidden after about 3 seconds |
+
+The [failed copy](troubleshooting.md#clipboard-copy-failed) stays on screen for
+up to 15 seconds, with a warning in the final 5 seconds. Starting a new
+dictation discards the pending text and clears the recovery pill.
 
 The recording bars appear only after `AudioRecorder` has started the input
 stream and startup commits before cancellation; a failed start shows the error
@@ -294,7 +298,7 @@ cannot start, the tray menu status reads `Settings unavailable`.
 A successful copy shows a green check. When the copy has a caveat, the pill names
 the most important one: a microphone that disconnected mid-recording, then the
 recording-length limit, then input overflow, then a failed or unavailable Ollama
-cleanup. With the overlay disabled, warnings still reach the console and any enabled diagnostic file.
+cleanup. Warnings also reach the console and any enabled diagnostic file.
 Failure and cancellation feedback takes precedence over these copied caveats.
 
 ### Cancellation
@@ -303,7 +307,7 @@ Pressing the hotkey again during preparation discards the pending start. After
 capture starts, that hotkey stops and finalizes the recording normally. To
 discard dictation during recording or processing, including optional Ollama
 cleanup, use the pill's **X** or the tray's **Cancel dictation** action. The tray
-action also works with the overlay disabled or unavailable.
+action also works if the overlay is unavailable.
 
 Choosing **Exit** blocks new recordings, requests cancellation of the current
 session, and closes the overlay before waiting for shutdown. Media successfully
@@ -362,4 +366,4 @@ so they can delay process exit.
 | Whisper transcription | [`src/transcription.py`](https://github.com/laceyp99/murmur/blob/main/src/transcription.py) | Loads Whisper, resamples and normalizes audio, transcribes segments. |
 | LLM cleanup | [`src/llm_postprocess.py`](https://github.com/laceyp99/murmur/blob/main/src/llm_postprocess.py) | Optional Ollama pass with conservative acceptance checks. |
 | Delivery and persistence | [`src/main.py`](https://github.com/laceyp99/murmur/blob/main/src/main.py) | Copies text, reports the result, and invokes opt-in logging. |
-| Recording overlay | [`src/recording_overlay.py`](https://github.com/laceyp99/murmur/blob/main/src/recording_overlay.py) | Passive status pill with loudness bars; state requests are queued through `src/settings_gui.py`. |
+| Recording overlay | [`src/recording_overlay.py`](https://github.com/laceyp99/murmur/blob/main/src/recording_overlay.py) | Status pill with loudness bars, cancellation, and copy recovery. State requests are queued through `src/settings_gui.py`. |
