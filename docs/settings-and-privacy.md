@@ -173,7 +173,7 @@ The recording overlay is always enabled. Murmur ignores the old
 in memory and never logs, saves, or sends those levels.
 
 After a [failed copy](troubleshooting.md#clipboard-copy-failed), Murmur holds
-one transcript in memory for up to five minutes so you can retry. Only opt-in
+one transcript in memory for up to 15 seconds so you can retry. Only opt-in
 training data logging saves a separate copy to disk.
 
 The settings save operation writes a temporary file and replaces the config

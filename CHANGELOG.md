@@ -12,7 +12,7 @@ Release versions are declared in `pyproject.toml`.
 ### Added
 
 - If copying fails, murmur tries once more after 100 ms. If both attempts fail, click the circular arrow on the recording pill or choose **Retry last copy** in the tray. The X discards the pending text.
-- Murmur keeps one failed copy in memory for up to five minutes. Recovery ends when you copy it successfully, discard it, exit murmur, or a new transcript reaches the clipboard step.
+- Murmur keeps one failed copy in memory for up to 15 seconds. Recovery ends when you copy it successfully, discard it, exit murmur, or a new transcript reaches the clipboard step.
 
 ### Changed
 

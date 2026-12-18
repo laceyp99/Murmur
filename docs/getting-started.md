@@ -309,7 +309,7 @@ caveat, the pill names it for about 2 seconds:
 
 Review the text before pasting after any of these. Missing audio cannot be
 recovered by offline transcription. Most amber errors disappear after about
-three seconds. **Couldn't copy** stays available for up to five minutes. Hover
+three seconds. **Couldn't copy** stays available for up to 15 seconds. Hover
 over the arrow for **Retry copy** or the X for **Discard transcription**.
 If you start recording again, use **Retry last copy** in the tray before
 the next transcript reaches the clipboard step.

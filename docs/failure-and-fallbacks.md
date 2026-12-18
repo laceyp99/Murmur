@@ -105,7 +105,7 @@ flowchart TD
     Clipboard -->|no| Retry{"Retry after 100 ms succeeds?"}
     Clipboard -->|yes| Copied["Show copied"]
     Retry -->|yes| Copied
-    Retry -->|no| Failed["Offer retry for up to five minutes"]
+    Retry -->|no| Failed["Offer retry for up to 15 seconds"]
     Failed -->|each click| Manual{"Copy succeeds?"}
     Manual -->|yes| Clear["Clear pending text"]
     Manual -->|no| Keep["Keep original expiry"]

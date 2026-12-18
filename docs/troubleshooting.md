@@ -29,8 +29,8 @@ the tray menu. Each retry makes one attempt. While Windows is copying,
 Murmur ignores additional retry and discard clicks. After a successful copy, paste with
 `Ctrl+V`. To give up the saved retry, click **X** (**Discard transcription**).
 
-Murmur keeps one failed transcript in memory for up to five minutes. The pill
-warns you with 30 seconds left. Starting a recording replaces the pill, but
+Murmur keeps one failed transcript in memory for up to 15 seconds. The pill
+warns you with 5 seconds left. Starting a recording replaces the pill, but
 the tray option stays available until the next non-empty transcript reaches
 the clipboard step, the retry succeeds, you discard it, time runs out, or you
 exit Murmur.

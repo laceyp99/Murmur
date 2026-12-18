@@ -276,7 +276,7 @@ read, the pill shows dots and recording continues.
 | Start failure, no audio, no speech, or transcription failure | Warning symbol and a fixed short message, hidden after about 3 seconds |
 
 The [failed copy](troubleshooting.md#clipboard-copy-failed) stays on screen for
-up to five minutes, with a warning in the final 30 seconds. A new recording
+up to 15 seconds, with a warning in the final 5 seconds. A new recording
 takes over the pill. **Retry last copy** appears in the tray only while a
 transcript is available for retry. There is no Windows notification.
 
