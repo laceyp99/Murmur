@@ -30,6 +30,8 @@ Murmur ignores additional retry and discard clicks. After a successful copy, pas
 `Ctrl+V`. To give up the saved retry, click **X** (**Discard transcription**).
 
 You have 15 seconds to retry. The pill warns you with 5 seconds left.
+If a retry fails during that warning, **Retry failed** replaces **Expires soon**.
+Retrying does not restart the timer.
 A retry started before expiry finishes and shows a checkmark on success.
 If that last attempt fails after expiry, the pill closes.
 **Retry before starting another dictation.**

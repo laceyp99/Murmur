@@ -2126,6 +2126,33 @@ def test_pending_copy_discard_and_stale_actions(monkeypatch, overlay_calls):
     app._on_recovery(8, False)
 
 
+def test_failed_retry_during_warning_keeps_original_deadline(
+    monkeypatch, overlay_calls
+):
+    app = make_stop_app(make_audio_data())
+    pending = main_module._PendingCopy(7, "temporary", "")
+    app._pending_copy = pending
+    monkeypatch.setattr(main_module, "copy_to_clipboard", lambda _: False)
+    waits = []
+
+    def wait_for_timeout(seconds):
+        waits.append(seconds)
+        if len(waits) == 2:
+            app._retry_copy(7)
+        return False
+
+    monkeypatch.setattr(pending.cleared, "wait", wait_for_timeout)
+    app._expire_copy(7, pending.cleared)
+
+    assert waits == [10, 5]
+    assert overlay_calls == [
+        ("recovery", 7, "Expires soon"),
+        ("recovery", 7, "Retry failed"),
+        ("hidden", 7, ""),
+    ]
+    assert app._pending_copy is None
+
+
 def test_recovery_warns_then_expires(monkeypatch, overlay_calls):
     app = make_stop_app(make_audio_data())
     monkeypatch.setattr(main_module, "COPY_RECOVERY_SECONDS", 0)

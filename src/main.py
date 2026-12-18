@@ -99,7 +99,7 @@ class _PendingCopy:
     success_message: str
     cleared: threading.Event = field(default_factory=threading.Event)
     retrying: bool = False
-    expiry: Literal["active", "warning", "expired"] = "active"
+    expired: bool = False
 
 
 class MurmurApp:
@@ -1102,7 +1102,6 @@ class MurmurApp:
                 or self._pending_copy.session_id != session_id
             ):
                 return
-            self._pending_copy.expiry = "warning"
             self._show_overlay(RECOVERY, RECOVERY_EXPIRES)
         if not cleared.wait(COPY_WARNING_SECONDS):
             with self._recording_stop_lock:
@@ -1110,7 +1109,7 @@ class MurmurApp:
                     return
                 # A retry accepted before expiry owns the final result.
                 if self._pending_copy.retrying:
-                    self._pending_copy.expiry = "expired"
+                    self._pending_copy.expired = True
                 else:
                     self._dismiss_copy()
 
@@ -1153,9 +1152,9 @@ class MurmurApp:
                 if copied:
                     self._clear_pending_copy()
                     self._show_overlay(SUCCESS, pending.success_message)
-                elif pending.expiry == "expired":
+                elif pending.expired:
                     self._dismiss_copy()
-                elif pending.expiry == "active":
+                else:
                     self._show_overlay(RECOVERY, RECOVERY_RETRY_FAILED)
 
     def _show_overlay(self, state: str, message: str = "") -> None:
