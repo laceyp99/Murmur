@@ -44,6 +44,7 @@ class TrayManager:
         self.on_retry_copy = on_retry_copy
         self.icon: Icon | None = None
         self._status_text = "Ready"
+        self._retry_result = ""
         self._settings_lock = threading.Lock()
         self._stop_requested = threading.Event()
 
@@ -64,6 +65,14 @@ class TrayManager:
     def set_status(self, status: str) -> None:
         """Update the status text in the tray menu."""
         self._status_text = status
+        self._retry_result = ""
+        self.refresh_menu()
+
+    def show_retry_result(self, copied: bool) -> None:
+        """Keep dictation status visible alongside the most recent retry outcome."""
+        self._retry_result = (
+            "Last copy retry succeeded" if copied else "Last copy retry failed"
+        )
         self.refresh_menu()
 
     def refresh_menu(self) -> None:
@@ -152,6 +161,8 @@ class TrayManager:
             lambda: None,
             enabled=False,
         )
+        if self._retry_result:
+            yield MenuItem(self._retry_result, lambda: None, enabled=False)
         yield Menu.SEPARATOR
         yield MenuItem("Cancel dictation", self._on_cancel, enabled=self._can_cancel)
         pending = self._pending_copy()

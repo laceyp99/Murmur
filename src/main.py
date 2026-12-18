@@ -1164,6 +1164,7 @@ class MurmurApp:
                         self._show_overlay(SUCCESS, pending.success_message)
                 elif session_id == self._last_session_id and not pending.expiring:
                     self._show_overlay(RECOVERY, "Still couldn't copy")
+                self.tray.show_retry_result(copied)
 
     def _show_overlay(self, state: str, message: str = "") -> None:
         """Mirror session state without affecting dictation."""

@@ -172,6 +172,11 @@ class FakeRecorder:
 class FakeTray:
     def __init__(self):
         self.statuses = []
+        self.retry_done = threading.Event()
+
+    def show_retry_result(self, copied):
+        self.retry_result = copied
+        self.retry_done.set()
 
     def refresh_menu(self):
         pass
@@ -2080,6 +2085,23 @@ def test_retry_ignores_extra_clicks_until_copy_finishes(
         app._on_recovery(7, False)
         assert overlay_calls[-1] == ("hidden", 7, "")
     assert app._get_pending_copy() is None
+
+
+@pytest.mark.parametrize("copied", [True, False])
+def test_tray_retry_reports_result_without_replacing_new_recording(
+    monkeypatch, overlay_calls, copied
+):
+    app = make_stop_app(make_audio_data())
+    app._offer_copy_retry(7, "previous", "")
+    app._last_session_id = 8
+    app._show_overlay(main_module.RECORDING)
+    monkeypatch.setattr(main_module, "copy_to_clipboard", lambda text: copied)
+    app._on_recovery(7)
+    assert app.tray.retry_done.wait(2)
+    assert app.tray.retry_result is copied
+    assert overlay_calls[-1] == ("recording", 8, "")
+    assert app._get_pending_copy() == (None if copied else 7)
+    app._on_recovery(7, False)
 
 
 def test_pending_copy_discard_and_stale_actions(monkeypatch, overlay_calls):
