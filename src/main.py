@@ -147,8 +147,6 @@ class MurmurApp:
             diagnostics.warning("Usage statistics are unavailable.")
         self.tray = TrayManager(
             on_exit_callback=self.stop,
-            get_pending_copy=self._get_pending_copy,
-            on_retry_copy=self._on_recovery,
             on_cancel_callback=self._on_recording_cancel,
             get_cancel_session_callback=self._get_cancel_session,
             on_update_callback=self._restart_to_update,
@@ -434,9 +432,8 @@ class MurmurApp:
         with self._recording_stop_lock:
             if self._startup_abandoned(request):
                 return
-            if self._get_pending_copy() == self._last_session_id:
-                # The tray keeps the retry available while the next pill takes over.
-                self._show_overlay(HIDDEN)
+            if self._pending_copy is not None:
+                self._dismiss_copy()
             self._last_session_id += 1
             session = Session(self._last_session_id, request)
             self._session = session
@@ -1029,9 +1026,6 @@ class MurmurApp:
                 self._show_overlay(ERROR, OVERLAY_NO_SPEECH)
             return
 
-        # A newer delivery supersedes the previous retry, even if it also fails.
-        with self._recording_stop_lock:
-            self._clear_pending_copy()
         clipboard_started = time.perf_counter()
         copied = copy_to_clipboard(text)
         if not copied and not self._shutdown_event.wait(0.1):
@@ -1078,17 +1072,11 @@ class MurmurApp:
         if log_entry is not None:
             diagnostics.info("The transcript was saved to training data.")
 
-    def _get_pending_copy(self) -> int | None:
-        pending = self._pending_copy
-        return pending.session_id if pending is not None else None
-
     def _clear_pending_copy(self) -> None:
         """Called under the session lock. Wake the expiry worker immediately."""
         if self._pending_copy is not None:
             self._pending_copy.cleared.set()
             self._pending_copy = None
-            if not self._shutdown_event.is_set():
-                self.tray.refresh_menu()
 
     def _offer_copy_retry(self, session_id: int, text: str, message: str) -> None:
         with self._recording_stop_lock:
@@ -1102,7 +1090,6 @@ class MurmurApp:
                 args=(session_id, pending.cleared),
                 daemon=True,
             ).start()
-            self.tray.refresh_menu()
 
     def _expire_copy(self, session_id: int, cleared: threading.Event) -> None:
         if cleared.wait(COPY_RECOVERY_SECONDS - COPY_WARNING_SECONDS):
@@ -1114,20 +1101,18 @@ class MurmurApp:
             ):
                 return
             self._pending_copy.expiring = True
-            if session_id == self._last_session_id:
-                self._show_overlay(RECOVERY, "Expires soon")
+            self._show_overlay(RECOVERY, "Expires soon")
         if not cleared.wait(COPY_WARNING_SECONDS):
             with self._recording_stop_lock:
-                if self._get_pending_copy() == session_id:
-                    self._dismiss_copy(session_id)
+                if not cleared.is_set():
+                    self._dismiss_copy()
 
-    def _dismiss_copy(self, session_id: int) -> None:
+    def _dismiss_copy(self) -> None:
         self._clear_pending_copy()
-        if session_id == self._last_session_id:
-            self._show_overlay(HIDDEN)
+        self._show_overlay(HIDDEN)
 
-    def _on_recovery(self, session_id: int, retry: bool = True) -> None:
-        """Handle the pill and tray without blocking either UI on Windows."""
+    def _on_recovery(self, session_id: int, retry: bool) -> None:
+        """Handle the pill without blocking its UI on Windows."""
         with self._recording_stop_lock:
             pending = self._pending_copy
             if pending is None or pending.session_id != session_id:
@@ -1136,7 +1121,7 @@ class MurmurApp:
             if pending.retrying:
                 return
             if not retry:
-                self._dismiss_copy(session_id)
+                self._dismiss_copy()
                 return
             pending.retrying = True
             threading.Thread(
@@ -1160,11 +1145,9 @@ class MurmurApp:
                 pending.retrying = False
                 if copied:
                     self._clear_pending_copy()
-                    if session_id == self._last_session_id:
-                        self._show_overlay(SUCCESS, pending.success_message)
-                elif session_id == self._last_session_id and not pending.expiring:
+                    self._show_overlay(SUCCESS, pending.success_message)
+                elif not pending.expiring:
                     self._show_overlay(RECOVERY, "Still couldn't copy")
-                self.tray.show_retry_result(copied)
 
     def _show_overlay(self, state: str, message: str = "") -> None:
         """Mirror session state without affecting dictation."""

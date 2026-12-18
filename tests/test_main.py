@@ -172,14 +172,6 @@ class FakeRecorder:
 class FakeTray:
     def __init__(self):
         self.statuses = []
-        self.retry_done = threading.Event()
-
-    def show_retry_result(self, copied):
-        self.retry_result = copied
-        self.retry_done.set()
-
-    def refresh_menu(self):
-        pass
 
     def set_status(self, status):
         self.statuses.append(status)
@@ -2009,7 +2001,7 @@ def test_transient_clipboard_failure_recovers_once_without_prompt(
 
     assert attempts == ["Fallback text."] * 2
     assert overlay_calls[-1] == ("success", 7, "")
-    assert app._get_pending_copy() is None
+    assert app._pending_copy is None
     assert len(app.logger.entries) == 1
 
 
@@ -2028,7 +2020,7 @@ def test_recovery_retries_only_failed_text_and_preserves_warning(
     monkeypatch.setattr(main_module, "copy_to_clipboard", copy)
     stop_current(app)
     assert len(attempts) == 2
-    assert app._get_pending_copy() == 7
+    assert app._pending_copy.session_id == 7
     assert "Fallback text" not in repr(app._pending_copy)
     # Exercise a failed manual retry followed by a successful one.
     app._retry_copy(7)
@@ -2036,7 +2028,7 @@ def test_recovery_retries_only_failed_text_and_preserves_warning(
     assert overlay_calls[-1] == ("recovery", 7, "Still couldn't copy")
     app._retry_copy(7)
     assert overlay_calls[-1] == ("success", 7, main_module.OVERLAY_AUDIO_INCOMPLETE)
-    assert app._get_pending_copy() is None
+    assert app._pending_copy is None
     app._retry_copy(7)
     assert attempts == ["Fallback text."] * 4
     assert len(app.logger.entries) == 1
@@ -2067,12 +2059,12 @@ def test_retry_ignores_extra_clicks_until_copy_finishes(
 
     monkeypatch.setattr(main_module, "copy_to_clipboard", copy)
     monkeypatch.setattr(app, "_show_overlay", observe)
-    app._on_recovery(7)
+    app._on_recovery(7, True)
     try:
         assert started.wait(2)
-        app._on_recovery(7)
+        app._on_recovery(7, True)
         app._on_recovery(7, False)
-        assert app._get_pending_copy() == 7
+        assert app._pending_copy.session_id == 7
         assert not done.is_set()
     finally:
         release.set()
@@ -2084,24 +2076,7 @@ def test_retry_ignores_extra_clicks_until_copy_finishes(
         assert overlay_calls[-1] == ("recovery", 7, "Still couldn't copy")
         app._on_recovery(7, False)
         assert overlay_calls[-1] == ("hidden", 7, "")
-    assert app._get_pending_copy() is None
-
-
-@pytest.mark.parametrize("copied", [True, False])
-def test_tray_retry_reports_result_without_replacing_new_recording(
-    monkeypatch, overlay_calls, copied
-):
-    app = make_stop_app(make_audio_data())
-    app._offer_copy_retry(7, "previous", "")
-    app._last_session_id = 8
-    app._show_overlay(main_module.RECORDING)
-    monkeypatch.setattr(main_module, "copy_to_clipboard", lambda text: copied)
-    app._on_recovery(7)
-    assert app.tray.retry_done.wait(2)
-    assert app.tray.retry_result is copied
-    assert overlay_calls[-1] == ("recording", 8, "")
-    assert app._get_pending_copy() == (None if copied else 7)
-    app._on_recovery(7, False)
+    assert app._pending_copy is None
 
 
 def test_pending_copy_discard_and_stale_actions(monkeypatch, overlay_calls):
@@ -2109,7 +2084,7 @@ def test_pending_copy_discard_and_stale_actions(monkeypatch, overlay_calls):
     app._offer_copy_retry(7, "old", "")
     app._on_recovery(7, False)
     assert overlay_calls[-1] == ("hidden", 7, "")
-    assert app._get_pending_copy() is None
+    assert app._pending_copy is None
     app._last_session_id = 8
     app._offer_copy_retry(8, "new", "")
     monkeypatch.setattr(
@@ -2117,7 +2092,7 @@ def test_pending_copy_discard_and_stale_actions(monkeypatch, overlay_calls):
     )
     app._on_recovery(7, False)
     app._retry_copy(7)
-    assert app._get_pending_copy() == 8
+    assert app._pending_copy.session_id == 8
     app._on_recovery(8, False)
 
 
@@ -2137,20 +2112,23 @@ def test_recovery_warns_then_expires(monkeypatch, overlay_calls):
     app._offer_copy_retry(7, "temporary", "")
     assert expired.wait(2)
     assert overlay_calls[-2:] == [("recovery", 7, "Expires soon"), ("hidden", 7, "")]
-    assert app._get_pending_copy() is None
+    assert app._pending_copy is None
 
 
-def test_new_delivery_supersedes_pending_copy(monkeypatch, overlay_calls):
-    app = make_stop_app(make_audio_data())
-    app._offer_copy_retry(6, "old", "")
-    attempts = []
+def test_new_dictation_discards_pending_copy_before_delivery(
+    monkeypatch, overlay_calls
+):
+    app = make_startup_app(monkeypatch)
+    app.recorder.set_capture_error_callback = lambda callback: None
+    app._offer_copy_retry(0, "previous", "")
     monkeypatch.setattr(
-        main_module, "copy_to_clipboard", lambda text: attempts.append(text) or True
+        main_module, "copy_to_clipboard", lambda _: pytest.fail("stale copy")
     )
-    stop_current(app)
-    app._retry_copy(6)
-    assert attempts == ["Fallback text."]
-    assert app._get_pending_copy() is None
+
+    app._on_recording_start(RecordingRequest())
+    assert app._pending_copy is None
+    app._retry_copy(0)
+    assert overlay_calls[-1] == ("recording", 1, "")
 
 
 def test_overlay_failure_does_not_interrupt_dictation(monkeypatch, capsys):
@@ -2997,7 +2975,7 @@ def test_stop_app_closes_overlay(overlay_calls):
 
     app.stop()
 
-    assert app._get_pending_copy() is None
+    assert app._pending_copy is None
     assert overlay_calls[-1] == "close"
     assert app.recorder.close_calls == 1
 

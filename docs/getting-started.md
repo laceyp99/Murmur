@@ -311,8 +311,7 @@ Review the text before pasting after any of these. Missing audio cannot be
 recovered by offline transcription. Most amber errors disappear after about
 three seconds. **Couldn't copy** stays available for up to 15 seconds. Hover
 over the arrow for **Retry copy** or the X for **Discard transcription**.
-If you start recording again, use **Retry last copy** in the tray before
-the next transcript reaches the clipboard step.
+Retry before starting another dictation. Starting one discards the pending text.
 
 If your saved hotkey is invalid or another app already uses it, murmur switches to
 `ctrl+shift+space` at startup. An amber pill shows `Hotkey reset to

@@ -14,7 +14,7 @@ from .assets import get_logo_path
 from .config import get_config
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable
 
     from pystray import Icon, MenuItem
 
@@ -31,8 +31,6 @@ class TrayManager:
         get_cancel_session_callback: Callable[[], int | None] | None = None,
         on_update_callback: Callable[[], bool] | None = None,
         can_update_callback: Callable[[], bool] | None = None,
-        get_pending_copy: Callable[[], int | None] | None = None,
-        on_retry_copy: Callable[[int], None] | None = None,
     ) -> None:
         self.config = get_config()
         self.on_exit_callback = on_exit_callback
@@ -40,11 +38,8 @@ class TrayManager:
         self.get_cancel_session_callback = get_cancel_session_callback
         self.on_update_callback = on_update_callback
         self.can_update_callback = can_update_callback
-        self.get_pending_copy = get_pending_copy
-        self.on_retry_copy = on_retry_copy
         self.icon: Icon | None = None
         self._status_text = "Ready"
-        self._retry_result = ""
         self._settings_lock = threading.Lock()
         self._stop_requested = threading.Event()
 
@@ -65,24 +60,12 @@ class TrayManager:
     def set_status(self, status: str) -> None:
         """Update the status text in the tray menu."""
         self._status_text = status
-        self._retry_result = ""
-        self.refresh_menu()
-
-    def show_retry_result(self, copied: bool) -> None:
-        """Keep dictation status visible alongside the most recent retry outcome."""
-        self._retry_result = (
-            "Last copy retry succeeded" if copied else "Last copy retry failed"
-        )
         self.refresh_menu()
 
     def refresh_menu(self) -> None:
         """Re-evaluate menu labels and item states, e.g. after an update downloads."""
         if self.icon:
-            try:
-                self.icon.update_menu()
-            except Exception as exc:
-                # A stale tray must not interrupt clipboard delivery.
-                diagnostics.warning("Tray refresh failed.", exception=exc)
+            self.icon.update_menu()
 
     def _on_settings(self) -> None:
         """Open the settings window."""
@@ -153,59 +136,36 @@ class TrayManager:
         except Exception as exc:
             diagnostics.warning("Tray cancellation failed.", exception=exc)
 
-    def _menu_items(self) -> Iterator[MenuItem]:
-        from pystray import Menu, MenuItem
-
-        yield MenuItem(
-            lambda text: f"Status: {self._status_text}",
-            lambda: None,
-            enabled=False,
-        )
-        if self._retry_result:
-            yield MenuItem(self._retry_result, lambda: None, enabled=False)
-        yield Menu.SEPARATOR
-        yield MenuItem("Cancel dictation", self._on_cancel, enabled=self._can_cancel)
-        pending = self._pending_copy()
-        if pending is not None:
-            # Bind this menu's copy ID even if another dictation fails later.
-            yield MenuItem("Retry last copy", lambda: self._retry_copy(pending))
-        yield MenuItem(
-            "Restart to update",
-            self._on_update,
-            enabled=self._can_update,
-            visible=self._has_update,
-        )
-        yield MenuItem("Settings", self._on_settings)
-        yield MenuItem("Exit", self._on_exit)
-
-    def _pending_copy(self) -> int | None:
-        try:
-            if self.get_pending_copy and self.on_retry_copy:
-                return self.get_pending_copy()
-        except Exception as exc:
-            diagnostics.warning("Tray copy status unavailable.", exception=exc)
-        return None
-
-    def _retry_copy(self, pending: int) -> None:
-        try:
-            if self.on_retry_copy:
-                self.on_retry_copy(pending)
-        except Exception as exc:
-            diagnostics.warning("Tray copy retry failed.", exception=exc)
-
     def run(self) -> None:
         """Start the system tray icon loop."""
         if self._stop_requested.is_set():
             return
         try:
             import pystray
+            from pystray import MenuItem
         except Exception as exc:
             diagnostics.warning("Tray unavailable.", exception=exc)
             self.icon = None
             return
 
         try:
-            menu = pystray.Menu(self._menu_items)
+            menu = pystray.Menu(
+                MenuItem(
+                    lambda text: f"Status: {self._status_text}",
+                    lambda: None,
+                    enabled=False,
+                ),
+                pystray.Menu.SEPARATOR,
+                MenuItem("Cancel dictation", self._on_cancel, enabled=self._can_cancel),
+                MenuItem(
+                    "Restart to update",
+                    self._on_update,
+                    enabled=self._can_update,
+                    visible=self._has_update,
+                ),
+                MenuItem("Settings", self._on_settings),
+                MenuItem("Exit", self._on_exit),
+            )
 
             self.icon = pystray.Icon("murmur", self._create_image(), "murmur", menu)
             self.icon.run(setup=self._on_ready)

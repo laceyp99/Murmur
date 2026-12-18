@@ -24,17 +24,15 @@
 ### Clipboard copy failed
 
 If the amber pill says **Couldn't copy**, Murmur has already retried once.
-Click the clockwise arrow (**Retry copy**) or choose **Retry last copy** from
-the tray menu. Each retry makes one attempt. While Windows is copying,
+Click the clockwise arrow (**Retry copy**) on the pill to try once more.
+While Windows is copying,
 Murmur ignores additional retry and discard clicks. After a successful copy, paste with
 `Ctrl+V`. To give up the saved retry, click **X** (**Discard transcription**).
 
 Murmur keeps one failed transcript in memory for up to 15 seconds. The pill
-warns you with 5 seconds left. The tray menu shows the retry result alongside
-the current status until that status changes. Starting a recording replaces the pill, but
-the tray option stays available until the next non-empty transcript reaches
-the clipboard step, the retry succeeds, you discard it, time runs out, or you
-exit Murmur.
+warns you with 5 seconds left. **Retry before starting another dictation.**
+Starting a new dictation, exiting Murmur or successfully copying the text
+ends recovery immediately.
 
 If you enabled training data logging, a successful log write keeps a separate
 local copy even after you discard the retry.

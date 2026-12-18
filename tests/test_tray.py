@@ -1,9 +1,7 @@
 import builtins
 import importlib
 import sys
-from collections.abc import Callable
 from types import SimpleNamespace
-from unittest.mock import Mock
 
 import pytest
 
@@ -96,7 +94,6 @@ def test_tray_stop_during_startup_is_honored_when_backend_ready(monkeypatch):
     tray.run()
 
     assert stops == [False, True]
-    assert tray.icon is not None
     assert tray.icon.visible is True
 
 
@@ -175,50 +172,12 @@ def test_tray_cancel_captures_session_before_background_dispatch(monkeypatch):
     assert len(threads) == 1
 
 
-def test_retry_last_copy_tracks_pending_copy_and_binds_each_menu_id(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    class MenuItem:
-        def __init__(self, text: str, action: Callable[[], None], **kwargs: object):
-            self.text = text
-            self.action = action
-
-        def __call__(self, icon: object) -> None:
-            self.action()
-
-    monkeypatch.setitem(
-        sys.modules,
-        "pystray",
-        SimpleNamespace(
-            Menu=SimpleNamespace(SEPARATOR=SimpleNamespace(text="-")),
-            MenuItem=MenuItem,
-        ),
-    )
-    pending: int | None = None
-    calls: list[int] = []
-    tray = TrayManager(get_pending_copy=lambda: pending, on_retry_copy=calls.append)
-
-    def retry_actions() -> list[Callable[[object], None]]:
-        return [item for item in tray._menu_items() if item.text == "Retry last copy"]
-
-    assert retry_actions() == []
-    pending = 7
-    (first_retry,) = retry_actions()
-    pending = 8
-    (second_retry,) = retry_actions()
-    first_retry(None)
-    second_retry(None)
-    assert calls == [7, 8]
-    pending = None
-    assert retry_actions() == []
-
-
 @pytest.mark.parametrize("restarting", [True, False])
 def test_restart_to_update_stops_tray_only_when_restart_begins(restarting):
     stopped = []
     tray = TrayManager(on_update_callback=lambda: restarting)
 
-    tray._on_update(SimpleNamespace(stop=lambda: stopped.append(True)), Mock())
+    tray._on_update(SimpleNamespace(stop=lambda: stopped.append(True)), None)
 
     assert stopped == ([True] if restarting else [])
 

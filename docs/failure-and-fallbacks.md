@@ -101,7 +101,7 @@ change statistics or save another training example.
 
 ```mermaid
 flowchart TD
-    FinalText["Non-empty final transcript replaces any pending retry"] --> Clipboard{"Copy succeeds?"}
+    FinalText["Non-empty final transcript"] --> Clipboard{"Copy succeeds?"}
     Clipboard -->|no| Retry{"Retry after 100 ms succeeds?"}
     Clipboard -->|yes| Copied["Show copied"]
     Retry -->|yes| Copied
@@ -109,7 +109,7 @@ flowchart TD
     Failed -->|each click| Manual{"Copy succeeds?"}
     Manual -->|yes| Clear["Clear pending text"]
     Manual -->|no| Keep["Keep original expiry"]
-    Failed -->|discard, expiry, exit or next delivery| Clear
+    Failed -->|discard, expiry, exit or next dictation| Clear
     Copied --> Outcome["Record automatic delivery outcome"]
     Failed --> Outcome
     Outcome --> Logging{"Training data logging enabled?"}
