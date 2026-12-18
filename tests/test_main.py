@@ -2025,7 +2025,7 @@ def test_recovery_retries_only_failed_text_and_preserves_warning(
     # Exercise a failed manual retry followed by a successful one.
     app._retry_copy(7)
     assert len(attempts) == 3
-    assert overlay_calls[-1] == ("recovery", 7, "Still couldn't copy")
+    assert overlay_calls[-1] == ("recovery", 7, "Retry failed")
     app._retry_copy(7)
     assert overlay_calls[-1] == ("success", 7, main_module.OVERLAY_AUDIO_INCOMPLETE)
     assert app._pending_copy is None
@@ -2073,7 +2073,7 @@ def test_retry_ignores_extra_clicks_until_copy_finishes(
     if succeeds:
         assert overlay_calls[-1] == ("success", 7, "")
     else:
-        assert overlay_calls[-1] == ("recovery", 7, "Still couldn't copy")
+        assert overlay_calls[-1] == ("recovery", 7, "Retry failed")
         app._on_recovery(7, False)
         assert overlay_calls[-1] == ("hidden", 7, "")
     assert app._pending_copy is None

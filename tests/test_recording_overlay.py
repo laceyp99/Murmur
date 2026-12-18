@@ -529,7 +529,7 @@ def test_recovery_buttons_stay_in_place_when_warning_appears(monkeypatch, scale)
     )
     view.show(RECOVERY, "Couldn't copy", 0)
     original = view._geometry
-    for message in ("Still couldn't copy", "Expires soon"):
+    for message in ("Retry failed", "Expires soon"):
         view.show(RECOVERY, message, 0)
         assert view._geometry == original
         assert view._hover == "Retry copy"

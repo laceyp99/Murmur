@@ -41,7 +41,7 @@ CANCELLED_HIDE_MS = 1000
 
 SUCCESS_MESSAGE = "Copied to clipboard"
 RECOVERY_FAILED = "Couldn't copy"
-RECOVERY_RETRY_FAILED = "Still couldn't copy"
+RECOVERY_RETRY_FAILED = "Retry failed"
 RECOVERY_EXPIRES = "Expires soon"
 _RECOVERY_MESSAGES = (RECOVERY_FAILED, RECOVERY_RETRY_FAILED, RECOVERY_EXPIRES)
 SUCCESS_HIDE_MS = 2000
@@ -538,9 +538,8 @@ def overlay_size(state: str, text_width: int, scale: float) -> tuple[int, int]:
         return round(_RECORDING_PILL_WIDTH * scale), height
     if state == PROCESSING:
         return round(_PROCESSING_PILL_WIDTH * scale), height
-    chrome = (2 * _TEXT_PADDING + _TEXT_ICON_SIZE + _TEXT_ICON_GAP) * scale
-    if state == RECOVERY:
-        chrome += 2 * _ACTION_WIDTH * scale
+    right = _TEXT_ICON_GAP + 2 * _ACTION_WIDTH if state == RECOVERY else _TEXT_PADDING
+    chrome = (_TEXT_PADDING + _TEXT_ICON_SIZE + _TEXT_ICON_GAP + right) * scale
     return round(chrome + text_width), height
 
 
