@@ -34,6 +34,9 @@ from .recording_overlay import (
     PROCESSING,
     RECORDING,
     RECOVERY,
+    RECOVERY_EXPIRES,
+    RECOVERY_FAILED,
+    RECOVERY_RETRY_FAILED,
     SUCCESS,
 )
 from .session import Session, Stage
@@ -60,7 +63,6 @@ OVERLAY_START_FAILED = "Couldn't start recording"
 OVERLAY_NO_AUDIO = "No audio captured"
 OVERLAY_NO_SPEECH = "No speech detected"
 OVERLAY_TRANSCRIPTION_FAILED = "Transcription failed"
-OVERLAY_CLIPBOARD_FAILED = "Couldn't copy"
 COPY_RECOVERY_SECONDS = 15
 COPY_WARNING_SECONDS = 5
 OVERLAY_AUDIO_INCOMPLETE = "Copied; some audio lost"
@@ -97,7 +99,7 @@ class _PendingCopy:
     success_message: str
     cleared: threading.Event = field(default_factory=threading.Event)
     retrying: bool = False
-    expiring: bool = False
+    expiry: Literal["active", "warning", "expired"] = "active"
 
 
 class MurmurApp:
@@ -1084,7 +1086,7 @@ class MurmurApp:
                 return
             pending = _PendingCopy(session_id, text, message)
             self._pending_copy = pending
-            self._show_overlay(RECOVERY, OVERLAY_CLIPBOARD_FAILED)
+            self._show_overlay(RECOVERY, RECOVERY_FAILED)
             threading.Thread(
                 target=self._expire_copy,
                 args=(session_id, pending.cleared),
@@ -1100,11 +1102,16 @@ class MurmurApp:
                 or self._pending_copy.session_id != session_id
             ):
                 return
-            self._pending_copy.expiring = True
-            self._show_overlay(RECOVERY, "Expires soon")
+            self._pending_copy.expiry = "warning"
+            self._show_overlay(RECOVERY, RECOVERY_EXPIRES)
         if not cleared.wait(COPY_WARNING_SECONDS):
             with self._recording_stop_lock:
-                if not cleared.is_set():
+                if cleared.is_set() or self._pending_copy is None:
+                    return
+                # A retry accepted before expiry owns the final result.
+                if self._pending_copy.retrying:
+                    self._pending_copy.expiry = "expired"
+                else:
                     self._dismiss_copy()
 
     def _dismiss_copy(self) -> None:
@@ -1146,8 +1153,10 @@ class MurmurApp:
                 if copied:
                     self._clear_pending_copy()
                     self._show_overlay(SUCCESS, pending.success_message)
-                elif not pending.expiring:
-                    self._show_overlay(RECOVERY, "Still couldn't copy")
+                elif pending.expiry == "expired":
+                    self._dismiss_copy()
+                elif pending.expiry == "active":
+                    self._show_overlay(RECOVERY, RECOVERY_RETRY_FAILED)
 
     def _show_overlay(self, state: str, message: str = "") -> None:
         """Mirror session state without affecting dictation."""

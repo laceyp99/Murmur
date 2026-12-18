@@ -29,8 +29,10 @@ While Windows is copying,
 Murmur ignores additional retry and discard clicks. After a successful copy, paste with
 `Ctrl+V`. To give up the saved retry, click **X** (**Discard transcription**).
 
-Murmur keeps one failed transcript in memory for up to 15 seconds. The pill
-warns you with 5 seconds left. **Retry before starting another dictation.**
+You have 15 seconds to retry. The pill warns you with 5 seconds left.
+A retry started before expiry finishes and shows a checkmark on success.
+If that last attempt fails after expiry, the pill closes.
+**Retry before starting another dictation.**
 Starting a new dictation, exiting Murmur or successfully copying the text
 ends recovery immediately.
 

@@ -511,6 +511,30 @@ def test_cancel_callback_failure_does_not_disable_ui_or_print_private_text(capsy
     assert "private transcript" not in error
 
 
+@pytest.mark.parametrize("scale", [1, 1.25, 1.5])
+def test_recovery_buttons_stay_in_place_when_warning_appears(monkeypatch, scale):
+    from types import SimpleNamespace
+
+    view = overlay_module.OverlayWindow.__new__(overlay_module.OverlayWindow)
+    view._state = RECOVERY
+    view._scale = scale
+    view._hover = "Retry copy"
+    view._visible = True
+    view._geometry = None
+    view._font = overlay_module._load_font(scale)
+    view._window = SimpleNamespace(geometry=lambda _value: None)
+    monkeypatch.setattr(view, "_present", lambda _image: None)
+    monkeypatch.setattr(
+        overlay_module, "_primary_work_area", lambda _window: (0, 0, 1920, 1040)
+    )
+    view.show(RECOVERY, "Couldn't copy", 0)
+    original = view._geometry
+    for message in ("Still couldn't copy", "Expires soon"):
+        view.show(RECOVERY, message, 0)
+        assert view._geometry == original
+        assert view._hover == "Retry copy"
+
+
 def test_state_change_clears_hover_but_redraw_keeps_it(monkeypatch):
     from types import SimpleNamespace
 

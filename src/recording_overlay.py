@@ -40,6 +40,10 @@ CANCELLED_DONE = "cancelled_done"
 CANCELLED_HIDE_MS = 1000
 
 SUCCESS_MESSAGE = "Copied to clipboard"
+RECOVERY_FAILED = "Couldn't copy"
+RECOVERY_RETRY_FAILED = "Still couldn't copy"
+RECOVERY_EXPIRES = "Expires soon"
+_RECOVERY_MESSAGES = (RECOVERY_FAILED, RECOVERY_RETRY_FAILED, RECOVERY_EXPIRES)
 SUCCESS_HIDE_MS = 2000
 ERROR_HIDE_MS = 3000
 NOTICE_HIDE_MS = 5000
@@ -468,7 +472,9 @@ class OverlayWindow:
             self._clear_tooltip()
         self._state = state
         self._message = message
-        text_width = math.ceil(self._font.getlength(message)) if message else 0
+        # Keep Retry and Discard under the same pixels as the message changes.
+        labels = _RECOVERY_MESSAGES if state == RECOVERY else (message,)
+        text_width = math.ceil(max(self._font.getlength(label) for label in labels))
         size = overlay_size(state, text_width, self._scale)
         image = render_pill(
             state, message, elapsed, levels, size, self._scale, self._font, self._hover

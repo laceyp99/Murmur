@@ -2079,6 +2079,36 @@ def test_retry_ignores_extra_clicks_until_copy_finishes(
     assert app._pending_copy is None
 
 
+@pytest.mark.parametrize("copied", [True, False])
+def test_expiry_during_manual_copy_waits_for_result(monkeypatch, overlay_calls, copied):
+    app = make_stop_app(make_audio_data())
+    monkeypatch.setattr(main_module, "COPY_RECOVERY_SECONDS", 0)
+    monkeypatch.setattr(main_module, "COPY_WARNING_SECONDS", 0)
+    started = threading.Event()
+    expired = threading.Event()
+    expire = app._expire_copy
+
+    def expire_during_copy(session_id, cleared):
+        assert started.wait(2)
+        expire(session_id, cleared)
+        expired.set()
+
+    def copy(text):
+        started.set()
+        assert expired.wait(2)
+        return copied
+
+    monkeypatch.setattr(app, "_expire_copy", expire_during_copy)
+    monkeypatch.setattr(main_module, "copy_to_clipboard", copy)
+    app._offer_copy_retry(7, "temporary", "")
+    app._on_recovery(7, True)
+    assert expired.wait(2)
+    with app._lifecycle_lock:
+        assert app._pending_copy is None
+        assert overlay_calls[-2] == ("recovery", 7, "Expires soon")
+        assert overlay_calls[-1] == ("success" if copied else "hidden", 7, "")
+
+
 def test_pending_copy_discard_and_stale_actions(monkeypatch, overlay_calls):
     app = make_stop_app(make_audio_data())
     app._offer_copy_retry(7, "old", "")
