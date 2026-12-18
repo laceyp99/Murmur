@@ -2037,7 +2037,10 @@ def test_recovery_retries_only_failed_text_and_preserves_warning(
     assert len(app.logger.entries) == 1
 
 
-def test_retry_clicks_share_one_inflight_attempt(monkeypatch, overlay_calls):
+@pytest.mark.parametrize("succeeds", [True, False])
+def test_retry_ignores_extra_clicks_until_copy_finishes(
+    monkeypatch, overlay_calls, succeeds
+):
     app = make_stop_app(make_audio_data())
     app._offer_copy_retry(7, "temporary", "")
     started = threading.Event()
@@ -2048,18 +2051,34 @@ def test_retry_clicks_share_one_inflight_attempt(monkeypatch, overlay_calls):
     def copy(text):
         copies.append(text)
         started.set()
-        return release.wait(2)
+        assert release.wait(2)
+        return succeeds
+
+    show = app._show_overlay
+
+    def observe(state, message=""):
+        show(state, message)
+        done.set()
 
     monkeypatch.setattr(main_module, "copy_to_clipboard", copy)
-    monkeypatch.setattr(app.tray, "refresh_menu", done.set)
+    monkeypatch.setattr(app, "_show_overlay", observe)
     app._on_recovery(7)
     try:
         assert started.wait(2)
         app._on_recovery(7)
+        app._on_recovery(7, False)
+        assert app._get_pending_copy() == 7
+        assert not done.is_set()
     finally:
         release.set()
     assert done.wait(2)
     assert copies == ["temporary"]
+    if succeeds:
+        assert overlay_calls[-1] == ("success", 7, "")
+    else:
+        assert overlay_calls[-1] == ("recovery", 7, "Still couldn't copy")
+        app._on_recovery(7, False)
+        assert overlay_calls[-1] == ("hidden", 7, "")
     assert app._get_pending_copy() is None
 
 

@@ -25,7 +25,8 @@
 
 If the amber pill says **Couldn't copy**, Murmur has already retried once.
 Click the clockwise arrow (**Retry copy**) or choose **Retry last copy** from
-the tray menu. Each click tries once. After a successful copy, paste with
+the tray menu. Each retry makes one attempt. While Windows is copying,
+Murmur ignores additional retry and discard clicks. After a successful copy, paste with
 `Ctrl+V`. To give up the saved retry, click **X** (**Discard transcription**).
 
 Murmur keeps one failed transcript in memory for up to five minutes. The pill

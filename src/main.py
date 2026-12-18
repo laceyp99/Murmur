@@ -1117,7 +1117,14 @@ class MurmurApp:
             if session_id == self._last_session_id:
                 self._show_overlay(RECOVERY, "Expires soon")
         if not cleared.wait(COPY_WARNING_SECONDS):
-            self._on_recovery(session_id, False)
+            with self._recording_stop_lock:
+                if self._get_pending_copy() == session_id:
+                    self._dismiss_copy(session_id)
+
+    def _dismiss_copy(self, session_id: int) -> None:
+        self._clear_pending_copy()
+        if session_id == self._last_session_id:
+            self._show_overlay(HIDDEN)
 
     def _on_recovery(self, session_id: int, retry: bool = True) -> None:
         """Handle the pill and tray without blocking either UI on Windows."""
@@ -1125,15 +1132,16 @@ class MurmurApp:
             pending = self._pending_copy
             if pending is None or pending.session_id != session_id:
                 return
+            # Windows cannot cancel a clipboard write. Keep its result visible.
+            if pending.retrying:
+                return
             if not retry:
-                self._clear_pending_copy()
-                if session_id == self._last_session_id:
-                    self._show_overlay(HIDDEN)
-            elif not pending.retrying:
-                pending.retrying = True
-                threading.Thread(
-                    target=self._retry_copy, args=(session_id,), daemon=True
-                ).start()
+                self._dismiss_copy(session_id)
+                return
+            pending.retrying = True
+            threading.Thread(
+                target=self._retry_copy, args=(session_id,), daemon=True
+            ).start()
 
     def _retry_copy(self, session_id: int) -> None:
         # Serialize with delivery so a late retry cannot overwrite a newer copy.
