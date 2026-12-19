@@ -229,14 +229,10 @@ class FakeStartupConfig:
         self.start_with_windows = False
         self.ollama_enabled = False
         self.ollama_preload_model = True
-        self.added_notices = []
         self._startup_notice = startup_notice
 
     def get_startup_notice(self):
         return self._startup_notice
-
-    def add_setting_repair(self, key, saved, now, reason="was invalid"):
-        self.added_notices.append((key, saved, now, reason))
 
 
 class FakeStartupHotkeyManager:
@@ -588,7 +584,6 @@ def test_start_reports_temporary_shortcut_without_resetting_preference(overlay_c
     app.start()
 
     assert config.hotkey == "ctrl+alt+m"
-    assert not config.added_notices
     assert app.tray.statuses == ["Ready"]
     assert overlay_calls == [
         (main_module.NOTICE, 0, "Using temporary shortcut ctrl+shift+space")
@@ -630,7 +625,6 @@ def test_start_preserves_config_recovery_notice_for_settings(overlay_calls):
 
     assert hotkey_manager.register_calls == [DEFAULT_CONFIG["hotkey"]]
     assert overlay_calls == [(main_module.HIDDEN, 0, "")]
-    assert config.added_notices == []
     assert config.get_startup_notice() is not None
 
 

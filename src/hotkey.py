@@ -195,7 +195,7 @@ class HotkeyManager:
                 self._on_stop = on_stop
                 self._on_state_change = on_state_change
             try:
-                self._activate(self._candidate(self.config.hotkey.strip()))
+                self._activate(self._candidate(self.config.hotkey))
                 return self.is_registered()
             finally:
                 self._changing = False
