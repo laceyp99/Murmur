@@ -316,7 +316,7 @@ three seconds. **Couldn't copy** stays available for up to 15 seconds. Hover
 over the arrow for **Retry copy** or the X for **Discard transcription**.
 Retry before starting another dictation. Starting one discards the pending text.
 
-If your saved hotkey is invalid or another app already uses it, murmur switches to
+If murmur cannot register your saved hotkey, it tries
 `ctrl+shift+space` at startup. An amber pill shows `Hotkey reset to
 ctrl+shift+space` for about 5 seconds, and the Settings banner repeats the
 reason.

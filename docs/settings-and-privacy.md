@@ -21,6 +21,11 @@ flowchart LR
     Banner --> Edit
     Focus --> Edit
     Edit --> Action{"User action"}
+    Action -->|Change hotkey while idle| Capture["Listen for a shortcut without starting dictation"]
+    Capture -->|Invalid| Capture
+    Capture -->|Cancel or lose focus| Edit
+    Capture -->|Valid| Preview["Show the new shortcut until Save"]
+    Preview --> Edit
     Action -->|Cancel or close| Discard["Discard UI changes"]
     Action -->|Reset This Tab| Reset["Reset only current tab"]
     Reset --> Edit
@@ -95,6 +100,20 @@ to opening it on each hotkey press. Refresh or an unplugged microphone closes
 the idle stream, and the next recording reopens it. A new microphone choice
 takes effect at the next hotkey press.
 
+## Dictation shortcut
+
+In **General → Hotkey**, select **Change** and press a modifier such as Ctrl
+or Alt together with another key, or use F1 through F24 on its own. Release
+the keys to preview the selection. Press Escape, select **Cancel**, click
+elsewhere or switch windows to abandon capture. **Change** is disabled while
+recording or processing.
+
+The previous shortcut remains active outside capture until you select **Save**.
+The new shortcut works immediately without restarting. Closing Settings without
+saving discards the change. Common shortcuts such as Ctrl+C show a warning
+because dictation can prevent other apps from receiving them. Murmur cannot
+detect every conflict.
+
 ## Shortcut recovery
 
 **General → Hotkey** shows your preferred shortcut. If it fails at startup,
@@ -102,7 +121,7 @@ murmur tries the default once and keeps your preference for the next launch.
 The banner tells you which shortcut works now.
 
 If neither works, Settings opens automatically. Click **Save** to try again
-or enter another shortcut and save.
+or select **Change** to record another shortcut and save.
 You can reopen Settings from the tray at any time.
 
 If registration fails on Save, other valid changes still apply. Settings
