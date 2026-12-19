@@ -1,7 +1,31 @@
+import sys
+
 import keyboard
 import pytest
 
 from src.shortcut import ShortcutCapture, display_shortcut, shortcut_warning
+
+
+@pytest.fixture(autouse=True)
+def keyboard_layout(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Linux's keyboard backend needs console access to read the keymap in CI.
+    if sys.platform != "win32":
+        codes = {
+            "ctrl": 29,
+            "shift": 42,
+            "alt": 56,
+            "alt gr": 100,
+            "windows": 91,
+            "space": 57,
+            "c": 46,
+            "z": 44,
+            "comma": 51,
+            "plus": 13,
+            "f1": 59,
+            "f12": 88,
+            "f24": 118,
+        }
+        monkeypatch.setattr(keyboard, "key_to_scan_codes", lambda key: (codes[key],))
 
 
 def press(capture: ShortcutCapture, code: int, name: str) -> None:
