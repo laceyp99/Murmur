@@ -103,8 +103,8 @@ The banner tells you which shortcut works now.
 
 ![A temporary shortcut is available while the preferred shortcut is saved](images/hotkey-fallback.png)
 
-If neither works, Settings opens automatically, even with the recording
-overlay off. Click **Save** to try again or enter another shortcut and save.
+If neither works, Settings opens automatically. Click **Save** to try again
+or enter another shortcut and save.
 You can reopen Settings from the tray at any time.
 
 ![Dictation unavailable with both attempted shortcuts listed](images/hotkey-unavailable.png)
