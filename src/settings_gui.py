@@ -780,16 +780,23 @@ class SettingsWindow:
         if self._startup_notice:
             self._add_startup_notice(row=1)
 
-        self._hotkey_banner = ctk.CTkLabel(
-            self.root,
-            text="",
-            fg_color=_NOTICE_FILL,
+        self._hotkey_banner = ctk.CTkFrame(
+            self.root, fg_color=_NOTICE_FILL, corner_radius=6
+        )
+        self._hotkey_status = ctk.CTkLabel(
+            self._hotkey_banner,
+            height=0,
             text_color=_NOTICE_TEXT,
-            corner_radius=6,
             justify="left",
-            anchor="w",
-            padx=12,
-            pady=8,
+            wraplength=610,
+        )
+        self._hotkey_status.grid(row=0, column=0, sticky="w", padx=12, pady=8)
+        self._hotkey_detail = ctk.CTkLabel(
+            self._hotkey_banner,
+            height=0,
+            text_color=_NOTICE_ACCENT,
+            font=ctk.CTkFont(size=13, slant="italic"),
+            justify="left",
             wraplength=610,
         )
         if self._hotkeys:
@@ -1037,7 +1044,12 @@ class SettingsWindow:
             )
         if not busy:
             status += "\nChange Hotkey or click Save to retry."
-        self._hotkey_banner.configure(text=f"{status}\n{detail}" if detail else status)
+        self._hotkey_status.configure(text=status)
+        if detail:
+            self._hotkey_detail.configure(text=detail)
+            self._hotkey_detail.grid(row=1, column=0, sticky="w", padx=12, pady=(0, 8))
+        else:
+            self._hotkey_detail.grid_remove()
         self._hotkey_banner.grid(row=2, column=0, sticky="ew", padx=24, pady=4)
 
     def _add_startup_notice(self, row: int) -> None:
