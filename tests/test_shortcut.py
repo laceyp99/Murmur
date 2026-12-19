@@ -149,3 +149,9 @@ def test_display_existing_sequence_and_warn_only_for_common_chords() -> None:
     assert "Undo" in shortcut_warning("ctrl+z")
     assert not shortcut_warning("ctrl+k, ctrl+c")
     assert not shortcut_warning("ctrl+shift+space")
+    assert not shortcut_warning("windows+d, ctrl+c")
+
+
+@pytest.mark.parametrize("value", ["alt+tab", "alt+shift+tab", "alt+f4", "windows+d"])
+def test_window_shortcuts_warn_before_save(value: str) -> None:
+    assert "Windows shortcut" in shortcut_warning(value)

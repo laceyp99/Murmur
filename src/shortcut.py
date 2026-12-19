@@ -31,7 +31,15 @@ def display_shortcut(value: str) -> str:
 
 
 def shortcut_warning(value: str) -> str:
+    if "," in value:
+        return ""
     keys = {key.strip().lower() for key in value.split("+")}
+    if "windows" in keys or keys in (
+        {"alt", "tab"},
+        {"alt", "shift", "tab"},
+        {"alt", "f4"},
+    ):
+        return f"Saving {display_shortcut(value)} may override a Windows shortcut."
     for key, action in _COMMON_ACTIONS.items():
         if keys == {"ctrl", key}:
             return f"{display_shortcut(value)} may prevent {action} from working in other apps."
