@@ -368,16 +368,6 @@ class Config:
             self._startup_notice = None
             return notice
 
-    def add_setting_repair(
-        self, key: str, saved: str, now: str, reason: str = "was invalid"
-    ) -> None:
-        """Add a repair made after load, such as a hotkey reset, to the banner."""
-        repair = SettingRepair(_setting_label(key), saved, now, reason)
-        with self._lock:
-            if self._startup_notice is None:
-                self._startup_notice = StartupNotice()
-            self._startup_notice.repairs.append(repair)
-
     def get_startup_notice(self) -> StartupNotice | None:
         """Keep a recovery notice available for Settings until it is dismissed."""
         with self._lock:
@@ -386,7 +376,7 @@ class Config:
     @property
     def hotkey(self) -> str:
         """Get the hotkey setting."""
-        return self.get("hotkey", "ctrl+shift+space")
+        return self.get("hotkey", "ctrl+shift+space").strip()
 
     @property
     def model_name(self) -> str:

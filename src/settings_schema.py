@@ -70,7 +70,6 @@ SETTINGS: tuple[SettingMetadata, ...] = (
         value_type="str",
         default=DEFAULT_CONFIG["hotkey"],
         help_text="Keyboard shortcut that starts and stops recording.",
-        restart_required=True,
     ),
     SettingMetadata(
         key="start_with_windows",

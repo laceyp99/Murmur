@@ -247,7 +247,10 @@ flowchart TB
     Resources --> Whisper["Preload Whisper model"]
     Whisper --> Autostart["Sync enabled or disabled Windows autostart; continue on failure"]
     Autostart --> Register["Register global hotkey"]
-    Register --> OllamaCheck{"Ollama enabled and preload enabled?"}
+    Register --> Active{"Preferred or default shortcut active?"}
+    Active -->|no| Settings["Open Settings for recovery"]
+    Settings --> Tray
+    Active -->|yes| OllamaCheck{"Ollama enabled and preload enabled?"}
     OllamaCheck -->|yes| WarmOllama["Start background Ollama warmup"]
     OllamaCheck -->|no| Tray["Run system tray loop"]
     WarmOllama --> Tray
@@ -258,9 +261,9 @@ Whisper's user cache. Ollama warmup runs in the background after the hotkey is
 registered, so a slow or unreachable endpoint does not delay dictation or the
 tray. It checks for an installed model but does not download one. Each recording
 start repeats the warmup so the model is loaded by the time you stop. If the
-configured hotkey is invalid or cannot be registered, murmur attempts
-to reset it to the default `ctrl+shift+space`; an unrecoverable registration
-failure stops startup.
+configured hotkey cannot be registered, murmur tries `Ctrl+Shift+Space`
+without changing your preference. If neither works, Settings opens so you
+can [retry or change the shortcut](settings-and-privacy.md#shortcut-recovery).
 
 ## Record a transcript
 

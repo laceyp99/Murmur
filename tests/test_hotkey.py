@@ -1,5 +1,6 @@
 import threading
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import keyboard
 import pytest
@@ -24,7 +25,7 @@ def hotkey_events(monkeypatch):
     monkeypatch.setattr(
         keyboard,
         "key_to_scan_codes",
-        lambda key: (codes[key] if isinstance(key, str) else key,),
+        lambda key: (codes[key.casefold()] if isinstance(key, str) else key,),
     )
     monkeypatch.setattr(keyboard, "is_modifier", lambda code: code in {29, 42})
     monkeypatch.setattr(keyboard, "press", lambda key: None)
@@ -148,17 +149,152 @@ def test_unregister_removes_only_owned_hooks(hotkey_events):
 def test_failed_registration_removes_partial_hooks(hotkey_events, monkeypatch, capsys):
     manager, _, _, listener = hotkey_events
     manager.unregister()
+    manager.config.hotkey = "Ctrl+Shift+Space"
 
     def fail(*args, **kwargs):
         raise RuntimeError("hook unavailable")
 
-    monkeypatch.setattr(keyboard, "add_hotkey", fail)
+    register = Mock(side_effect=fail)
+    monkeypatch.setattr(keyboard, "add_hotkey", register)
     assert not manager.register()
+    register.assert_called_once()
     output = capsys.readouterr().out
     assert "Failed to register hotkey." in output
     assert "hook unavailable" not in output
     assert not manager.is_registered()
     assert not any(listener.blocking_keys.values())
+
+
+def _press(dispatch, *keys: str) -> None:
+    for key in keys:
+        dispatch(key, keyboard.KEY_DOWN)
+    for key in reversed(keys):
+        dispatch(key, keyboard.KEY_UP)
+
+
+def test_failed_startup_uses_default_until_saved_preference_works(
+    hotkey_events, monkeypatch
+):
+    manager, states, dispatch, listener = hotkey_events
+    manager.unregister()
+    manager.config.hotkey = "ctrl+enter"
+    add = keyboard.add_hotkey
+
+    def unavailable(hotkey, callback, **kwargs):
+        if hotkey == "ctrl+enter":
+            raise RuntimeError("busy")
+        return add(hotkey, callback, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(keyboard, "add_hotkey", unavailable)
+        assert manager.register(on_state_change=states.append)
+    assert manager.active_hotkey == "ctrl+shift+space"
+    assert manager.config.hotkey == "ctrl+enter"
+    assert not listener.blocking_keys[28]
+    save = Mock(return_value=True)
+    with monkeypatch.context() as patch:
+        patch.setattr(keyboard, "add_hotkey", unavailable)
+        for _ in range(2):
+            assert manager.apply_hotkey(manager.config.hotkey, save) == "failed"
+    assert states == []
+    _press(dispatch, "ctrl", "shift", "space")
+    assert states == [HotkeyState.RECORDING]
+    manager.set_idle()
+    states.clear()
+    save.reset_mock()
+    assert manager.apply_hotkey(manager.config.hotkey, save) == "saved"
+    save.assert_called_once_with(True)
+    _press(dispatch, "ctrl", "shift", "space")
+    assert states == []
+    _press(dispatch, "ctrl", "enter")
+    assert states == [HotkeyState.RECORDING]
+
+
+def test_recovery_from_no_binding_preserves_start_stop_callbacks(
+    hotkey_events, monkeypatch
+):
+    manager, _, dispatch, _ = hotkey_events
+    manager.unregister()
+    manager.config.hotkey = "invalid"
+    started = threading.Event()
+    stopped = threading.Event()
+    with monkeypatch.context() as patch:
+        patch.setattr(keyboard, "add_hotkey", Mock(side_effect=RuntimeError))
+        assert not manager.register(
+            on_start=lambda request: started.set(),
+            on_stop=lambda request, committed: stopped.set(),
+        )
+    assert manager.active_hotkey is None
+    save = Mock(return_value=True)
+    assert manager.apply_hotkey("invalid", save) == "failed"
+    save.assert_called_once_with(False)
+    assert manager.active_hotkey == "ctrl+shift+space"
+    _press(dispatch, "ctrl", "shift", "space")
+    assert started.wait(2)
+    _press(dispatch, "ctrl", "shift", "space")
+    assert stopped.wait(2)
+
+
+@pytest.mark.parametrize("saved", [True, False])
+def test_replacement_sharing_a_key_is_atomic(hotkey_events, saved):
+    manager, states, dispatch, listener = hotkey_events
+
+    def save(include_hotkey: bool) -> bool:
+        assert include_hotkey
+        _press(dispatch, "ctrl", "space")
+        _press(dispatch, "ctrl", "shift", "space")
+        assert states == []
+        return saved
+
+    result = manager.apply_hotkey("ctrl+space", save)
+    assert result == ("saved" if saved else "unsaved")
+    assert manager.active_hotkey == ("ctrl+space" if saved else "ctrl+shift+space")
+    _press(dispatch, "ctrl", "space")
+    assert states == ([HotkeyState.RECORDING] if saved else [])
+    _press(dispatch, "ctrl", "shift", "space")
+    assert states == [HotkeyState.RECORDING]
+    manager.unregister()
+    assert not any(listener.blocking_keys.values())
+    assert not any(listener.blocking_hotkeys.values())
+
+
+def test_registration_failure_preserves_working_custom_binding(
+    hotkey_events, monkeypatch
+):
+    manager, states, dispatch, listener = hotkey_events
+    assert manager.apply_hotkey("ctrl+enter", lambda _: True) == "saved"
+    add = Mock(side_effect=RuntimeError)
+    monkeypatch.setattr(keyboard, "add_hotkey", add)
+    save = Mock(return_value=True)
+    assert manager.apply_hotkey("ctrl+space", save) == "failed"
+    save.assert_called_once_with(False)
+    add.assert_called_once()
+    assert not listener.blocking_keys[57]
+    assert manager.active_hotkey == "ctrl+enter"
+    _press(dispatch, "ctrl", "enter")
+    assert states == [HotkeyState.RECORDING]
+
+
+@pytest.mark.parametrize("busy", ["recording", "processing", "stopped"])
+def test_busy_saves_other_settings_without_rebinding(hotkey_events, monkeypatch, busy):
+    manager, _, dispatch, _ = hotkey_events
+    if busy == "recording":
+        _press(dispatch, "ctrl", "shift", "space")
+    elif busy == "processing":
+        manager.set_processing()
+    else:
+        manager.stop_requests()
+    add = Mock()
+    monkeypatch.setattr(keyboard, "add_hotkey", add)
+    save = Mock(return_value=True)
+    assert manager.apply_hotkey(manager.config.hotkey, save) == "saved"
+    save.assert_called_once_with(True)
+    save.reset_mock()
+    manager.config.hotkey = "ctrl+enter"
+    assert manager.apply_hotkey(manager.config.hotkey, save) == "busy"
+    save.assert_called_once_with(False)
+    add.assert_not_called()
+    assert manager.active_hotkey == "ctrl+shift+space"
 
 
 def test_unregister_removes_every_activation_key_hook(hotkey_events):

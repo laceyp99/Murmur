@@ -60,6 +60,7 @@ if TYPE_CHECKING:
 
     import numpy as np
 
+    from .hotkey import HotkeyManager
     from .llm_postprocess import OllamaConnectionCheck
     from .settings_schema import SettingMetadata
 
@@ -301,6 +302,13 @@ _overlay_cancel_callback: Callable[[int | None], None] | None = None
 _overlay_recovery_callback: Callable[[int, bool], None] | None = None
 _overlay_audio_source: Callable[[int], list[np.ndarray]] | None = None
 _settings_failure_callback: Callable[[], None] | None = None
+_hotkeys: tuple[HotkeyManager, Callable[[], None]] | None = None
+
+
+def set_hotkey_manager(manager: HotkeyManager, on_change: Callable[[], None]) -> None:
+    """Connect Settings to the live shortcut and tray."""
+    global _hotkeys
+    _hotkeys = manager, on_change
 
 
 def set_overlay_cancel_callback(callback: Callable[[int | None], None] | None) -> None:
@@ -701,12 +709,15 @@ def _ensure_settings_ui_thread(return_focus: bool = False) -> None:
 class SettingsWindow:
     """A tabbed customtkinter window for editing murmur configuration."""
 
+    _hotkeys: tuple[HotkeyManager, Callable[[], None]] | None = None
+
     def __init__(
         self,
         master: ctk.CTk | None = None,
         on_close: Callable[[SettingsWindow], None] | None = None,
     ) -> None:
         self.config = get_config()
+        self._hotkeys = _hotkeys
         self._startup_notice = self.config.get_startup_notice()
         self.logger = get_logger()
         self._on_close = on_close
@@ -736,7 +747,7 @@ class SettingsWindow:
 
     def _setup_ui(self) -> None:
         self.root.grid_columnconfigure(0, weight=1)
-        tabs_row = 2 if self._startup_notice else 1
+        tabs_row = 3
         button_row = tabs_row + 1
         self.root.grid_rowconfigure(tabs_row, weight=1)
 
@@ -768,6 +779,28 @@ class SettingsWindow:
 
         if self._startup_notice:
             self._add_startup_notice(row=1)
+
+        self._hotkey_banner = ctk.CTkFrame(
+            self.root, fg_color=_NOTICE_FILL, corner_radius=6
+        )
+        self._hotkey_status = ctk.CTkLabel(
+            self._hotkey_banner,
+            height=0,
+            text_color=_NOTICE_TEXT,
+            justify="left",
+            wraplength=610,
+        )
+        self._hotkey_status.grid(row=0, column=0, sticky="w", padx=12, pady=8)
+        self._hotkey_detail = ctk.CTkLabel(
+            self._hotkey_banner,
+            height=0,
+            text_color=_NOTICE_ACCENT,
+            font=ctk.CTkFont(size=13, slant="italic"),
+            justify="left",
+            wraplength=610,
+        )
+        if self._hotkeys:
+            self._show_hotkey_status(self.config.hotkey, self._hotkeys[0].active_hotkey)
 
         self.tabs = ctk.CTkTabview(self.root)
         self.tabs.grid(row=tabs_row, column=0, sticky="nsew", padx=24, pady=8)
@@ -984,6 +1017,40 @@ class SettingsWindow:
             row=0, column=1, padx=(0, 8)
         )
         ctk.CTkButton(button_bar, text="Save", command=self._save).grid(row=0, column=2)
+
+    def _show_hotkey_status(
+        self,
+        preferred: str,
+        active: str | None,
+        detail: str = "",
+        *,
+        busy: bool = False,
+    ) -> None:
+        if active and active.casefold() == preferred.casefold() and not detail:
+            self._hotkey_banner.grid_remove()
+            return
+        if busy:
+            status = f"Using {active}." if active else "Dictation unavailable."
+            status += " Click Save when murmur is idle to change Hotkey."
+        elif active is None:
+            default = SETTINGS_BY_KEY["hotkey"].default
+            failed = preferred or "(empty)"
+            if preferred.casefold() != default.casefold():
+                failed += f" and {default}"
+            status = f"Dictation unavailable. Could not register {failed}."
+        else:
+            status = (
+                f"Could not register {preferred or '(empty)'}. Using {active} for now."
+            )
+        if not busy:
+            status += "\nChange Hotkey or click Save to retry."
+        self._hotkey_status.configure(text=status)
+        if detail:
+            self._hotkey_detail.configure(text=detail)
+            self._hotkey_detail.grid(row=1, column=0, sticky="w", padx=12, pady=(0, 8))
+        else:
+            self._hotkey_detail.grid_remove()
+        self._hotkey_banner.grid(row=2, column=0, sticky="ew", padx=24, pady=4)
 
     def _add_startup_notice(self, row: int) -> None:
         notice = self._startup_notice
@@ -1919,7 +1986,32 @@ class SettingsWindow:
             )
             updated_values["logging_consent_source"] = "settings"
 
-        if not self._apply_settings(updated_values):
+        hotkey_result = "saved"
+        if self._hotkeys:
+            manager, on_change = self._hotkeys
+            preferred = updated_values["hotkey"]
+
+            def save(include_hotkey: bool) -> bool:
+                if not include_hotkey:
+                    updated_values.pop("hotkey")
+                return self._apply_settings(updated_values)
+
+            hotkey_result = manager.apply_hotkey(preferred, save)
+            on_change()
+            if hotkey_result == "unsaved":
+                self._show_hotkey_status(self.config.hotkey, manager.active_hotkey)
+                return
+            if hotkey_result != "saved":
+                detail = "Hotkey preference unchanged. Other settings saved."
+                if restart_settings:
+                    detail += " Restart murmur to apply: " + ", ".join(restart_settings)
+                self._show_hotkey_status(
+                    preferred,
+                    manager.active_hotkey,
+                    detail,
+                    busy=hotkey_result == "busy",
+                )
+        elif not self._apply_settings(updated_values):
             return
 
         diagnostics.configure(
@@ -1942,6 +2034,9 @@ class SettingsWindow:
 
         self.logger.set_enabled(new_logging)
 
+        if hotkey_result != "saved":
+            return
+
         if restart_settings:
             messagebox.showinfo(
                 _APP_DISPLAY_NAME,
@@ -1960,7 +2055,7 @@ class SettingsWindow:
     def _collect_settings(self) -> dict[str, Any] | None:
         """Return validated form values, or None after showing the first error."""
         new_hotkey = self.hotkey_var.get().strip()
-        if not is_hotkey_valid(new_hotkey):
+        if not self._hotkeys and not is_hotkey_valid(new_hotkey):
             messagebox.showerror(
                 _APP_DISPLAY_NAME,
                 "Please enter a valid hotkey before saving settings.",

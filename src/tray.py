@@ -39,7 +39,7 @@ class TrayManager:
         self.on_update_callback = on_update_callback
         self.can_update_callback = can_update_callback
         self.icon: Icon | None = None
-        self._status_text = "Ready"
+        self._status_text = "Starting..."
         self._settings_lock = threading.Lock()
         self._stop_requested = threading.Event()
 

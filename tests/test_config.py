@@ -437,33 +437,13 @@ def test_statistics_missing_flag_defaults_on_and_uses_account_path(
     )
 
 
-def test_hotkey_reset_alone_fits_on_one_banner_row(tmp_path, monkeypatch):
+def test_hotkey_ignores_surrounding_whitespace_without_rewriting_preference(
+    tmp_path, monkeypatch
+):
     monkeypatch.setenv("APPDATA", str(tmp_path))
+    Config().update({"hotkey": " ctrl+alt+m "})
+
     cfg = Config()
 
-    cfg.add_setting_repair("hotkey", saved="ctrl+notakey", now="ctrl+shift+space")
-
-    notice = cfg.get_startup_notice()
-    assert notice.title == "Hotkey reset"
-    assert notice.summary == "'ctrl+notakey' was invalid, now ctrl+shift+space"
-    assert not notice.has_details
-
-
-def test_added_repair_joins_config_repairs_and_keeps_backup(tmp_path, monkeypatch):
-    monkeypatch.setenv("APPDATA", str(tmp_path))
-    Config().update({"sample_rate": None})
-    cfg = Config()
-
-    cfg.add_setting_repair(
-        "hotkey",
-        saved="ctrl+alt+x",
-        now="ctrl+shift+space",
-        reason="couldn't be registered",
-    )
-
-    notice = cfg.get_startup_notice()
-    assert notice.title == "2 settings repaired"
-    assert [r.saved for r in notice.repairs] == ["null", "ctrl+alt+x"]
-    assert notice.backup_name is not None
-    assert notice.has_details
-    assert notice.repairs[-1].reason == "couldn't be registered"
+    assert cfg.hotkey == "ctrl+alt+m"
+    assert cfg.get("hotkey") == " ctrl+alt+m "

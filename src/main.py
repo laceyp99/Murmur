@@ -16,8 +16,8 @@ from .autostart import set_autostart
 from .build_info import capture_build_info_in_background
 from .cancellation import TranscriptionCancelledError, check_cancelled
 from .clipboard import copy_to_clipboard
-from .config import DEFAULT_CONFIG, ConfigError, get_config
-from .hotkey import HotkeyManager, HotkeyState, RecordingRequest, is_hotkey_valid
+from .config import get_config
+from .hotkey import HotkeyManager, HotkeyState, RecordingRequest
 from .logger import get_logger
 from .media_control import get_media_controller
 from .observations import (
@@ -170,12 +170,14 @@ class MurmurApp:
         self._shutdown_event = threading.Event()
 
         from .settings_gui import (
+            set_hotkey_manager,
             set_overlay_audio_source,
             set_overlay_cancel_callback,
             set_overlay_recovery_callback,
             set_settings_failure_callback,
         )
 
+        set_hotkey_manager(self.hotkey_manager, self._refresh_hotkey_status)
         set_overlay_cancel_callback(self._on_recording_cancel)
         set_overlay_recovery_callback(self._on_recovery)
         set_overlay_audio_source(lambda count: self.recorder.recent_blocks(count))
@@ -265,7 +267,6 @@ class MurmurApp:
             return
 
         self._running = True
-        should_retry_registration = False
 
         # Optional warmup finishes before hotkeys can begin a session. Failure
         # leaves ordinary on-demand recording available.
@@ -277,33 +278,18 @@ class MurmurApp:
             )
 
         # Register hotkey
-        configured_hotkey = self.config.hotkey
         success = self.hotkey_manager.register(
             on_start=self._on_recording_start,
             on_stop=self._on_recording_stop,
             on_state_change=self._on_state_change,
         )
 
-        if not success:
-            should_retry_registration = self._recover_failed_hotkey_registration()
-            if should_retry_registration:
-                success = self.hotkey_manager.register(
-                    on_start=self._on_recording_start,
-                    on_stop=self._on_recording_stop,
-                    on_state_change=self._on_state_change,
-                )
-
-        if not success:
-            self._running = False
-            diagnostics.error("Failed to register hotkey. Exiting.")
-            sys.exit(1)
-
+        self._refresh_hotkey_status()
         if self.config.get_startup_notice():
             diagnostics.warning("Configuration repaired. See Settings for details.")
 
         diagnostics.info("==================================================")
         diagnostics.info("murmur - Local Speech-to-Text")
-        diagnostics.info("Hotkey registered. See Settings for the shortcut and model.")
         device = self.transcriber.get_device_info()["device"]
         if device in ("cpu", "cuda"):
             diagnostics.info("Transcription device", device=device)
@@ -319,17 +305,22 @@ class MurmurApp:
             )
         diagnostics.info("==================================================")
 
-        if success and should_retry_registration:
-            # The saved hotkey changed under the user; say so in Settings too.
-            self.config.add_setting_repair(
-                "hotkey",
-                saved=configured_hotkey,
-                now=self.config.hotkey,
-                reason="was invalid"
-                if not is_hotkey_valid(configured_hotkey)
-                else "couldn't be registered",
+        if not success:
+            diagnostics.warning(
+                "Dictation unavailable. Check the shortcut in Settings."
             )
-            self._show_overlay(NOTICE, f"Hotkey reset to {self.config.hotkey}")
+            from .settings_gui import show_settings
+
+            try:
+                show_settings()
+            except Exception as exc:
+                diagnostics.warning("Could not open Settings.", exception=exc)
+            return
+
+        diagnostics.info("Hotkey registered. See Settings for the shortcut and model.")
+        active = self.hotkey_manager.active_hotkey
+        if active != self.config.hotkey:
+            self._show_overlay(NOTICE, f"Using temporary shortcut {active}")
         else:
             # Start the shared UI thread now so the first recording shows promptly.
             self._show_overlay(HIDDEN)
@@ -357,22 +348,16 @@ class MurmurApp:
         thread.start()
         return True
 
-    def _recover_failed_hotkey_registration(self) -> bool:
-        """Reset a custom hotkey and report whether registration can be retried."""
-        fallback_hotkey = DEFAULT_CONFIG["hotkey"]
-        if self.config.hotkey == fallback_hotkey:
-            diagnostics.warning(
-                "Default hotkey could not be registered. "
-                "Check permissions or whether another application is using it."
+    def _refresh_hotkey_status(self) -> None:
+        if (
+            not self._shutdown_event.is_set()
+            and self.hotkey_manager.get_state() == HotkeyState.IDLE
+        ):
+            self.tray.set_status(
+                "Ready"
+                if self.hotkey_manager.active_hotkey
+                else "Dictation unavailable"
             )
-            return False
-        try:
-            self.config.set("hotkey", fallback_hotkey)
-        except ConfigError as exc:
-            diagnostics.error("Failed to reset configured hotkey.", exception=exc)
-            return False
-        diagnostics.warning("Hotkey reset to default. See Settings for details.")
-        return True
 
     def stop(self) -> None:
         """Stop the application."""

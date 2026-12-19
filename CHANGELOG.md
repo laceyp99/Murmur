@@ -7,6 +7,13 @@ Release versions are declared in `pyproject.toml`.
 
 ## [Unreleased]
 
+## [0.2.14] - 2026-12-18
+
+### Fixed
+
+- If your shortcut fails, murmur tries Ctrl+Shift+Space without overwriting your preference. If neither works, Settings opens so you can change the hotkey or click Save to retry.
+- Shortcut changes take effect as soon as you save while murmur is idle. If a replacement fails, your working shortcut stays active and other valid settings are saved.
+
 ## [0.2.13] - 2026-12-17
 
 ### Added
