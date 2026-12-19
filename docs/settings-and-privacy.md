@@ -101,24 +101,16 @@ takes effect at the next hotkey press.
 murmur tries the default once and keeps your preference for the next launch.
 The banner tells you which shortcut works now.
 
-![A temporary shortcut is available while the preferred shortcut is saved](images/hotkey-fallback.png)
-
 If neither works, Settings opens automatically. Click **Save** to try again
 or enter another shortcut and save.
 You can reopen Settings from the tray at any time.
-
-![Dictation unavailable with both attempted shortcuts listed](images/hotkey-unavailable.png)
 
 If registration fails on Save, other valid changes still apply. Settings
 stays open and any working shortcut stays active. If none was active, murmur
 tries the default next, unless you already tried it.
 
-![A failed retry leaves the hotkey preference unchanged](images/hotkey-retry.png)
-
 During recording or processing, finish the dictation before changing
 shortcuts. Click **Save** again once murmur is idle.
-
-![Shortcut change deferred while dictation is busy](images/hotkey-busy.png)
 
 ## Persistent configuration
 
