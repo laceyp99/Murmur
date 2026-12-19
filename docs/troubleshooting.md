@@ -4,9 +4,10 @@
 
 ### Failed to register hotkey
 
-- Another application may already use the configured hotkey.
-- Try a different hotkey combination from **Settings**.
-- If registration continues to fail, try running murmur as Administrator.
+Open **Settings** from the tray. If a temporary shortcut is listed, you can
+use it immediately. Click **Save** to retry your preferred shortcut or
+change **Hotkey** on the General tab and save. See
+[shortcut recovery](settings-and-privacy.md#shortcut-recovery) for the banner messages.
 
 ### No speech detected
 

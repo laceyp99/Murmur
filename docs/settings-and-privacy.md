@@ -29,16 +29,20 @@ flowchart LR
     Action -->|Test Ollama| AsyncTest["Run endpoint/model check in worker"]
     AsyncTest --> Result["Poll result on UI thread"]
     Result --> Edit
-    Action -->|Save| Validate["Validate hotkey, language, numeric values, and Ollama fields"]
+    Action -->|Save| Validate["Validate language, numeric values, and Ollama fields"]
     Validate -->|invalid| Edit
-    Validate -->|valid| Autostart["Read Windows startup state and apply requested choice"]
+    Validate -->|valid| Try["Try shortcut while idle and omit it from the save if unavailable"]
+    Try --> Autostart["Read Windows startup state and apply requested choice"]
     Autostart -->|failure| Error["Show error; keep Settings open"]
     Error --> Edit
     Autostart -->|success| Write["Atomically write config.json"]
     Write -->|failure| Rollback["Restore previous Windows startup state; report rollback failure"]
     Rollback --> Error
     Write -->|success| Runtime["Apply diagnostic, training data and statistics settings"]
-    Runtime --> Restart{"Restart-required values changed?"}
+    Runtime --> Registered{"Preferred shortcut active?"}
+    Registered -->|no| Retry["Explain shortcut status and keep Settings open"]
+    Retry --> Edit
+    Registered -->|yes| Restart{"Restart-required values changed?"}
     Restart -->|yes| Notice["Save and show restart notice"]
     Restart -->|no| Close["Save and close"]
     Notice --> Close
@@ -48,7 +52,7 @@ flowchart LR
 
 | Tab | Controls | Runtime effect |
 | --- | --- | --- |
-| General | Hotkey, microphone, keep microphone ready, Windows startup, media pause | Microphone preference applies at the next recording without restart. Hotkey registration and keeping the microphone ready require restart. Media pause and startup settings apply without a restart. |
+| General | Hotkey, microphone, keep microphone ready, Windows startup, media pause | Hotkey changes apply immediately while idle. Microphone preference applies at the next recording. Keeping the microphone ready requires restart. Media pause and startup settings apply without a restart. |
 | VAD | Aggressiveness, speech padding, silence-to-stop duration | Applied to the VAD workers created for recordings; the UI requests a restart after changes. |
 | Transcription | Whisper model, device, language, maximum recording duration | Used by startup-created recorder/transcriber components; restart after changes. |
 | LLM Cleanup | Enablement, endpoint, model, timeout, preload, connection test | The final pass is optional; endpoint/model/preload changes require restart according to the UI notice. |
@@ -91,6 +95,31 @@ to opening it on each hotkey press. Refresh or an unplugged microphone closes
 the idle stream, and the next recording reopens it. A new microphone choice
 takes effect at the next hotkey press.
 
+## Shortcut recovery
+
+**General → Hotkey** shows your preferred shortcut. If it fails at startup,
+murmur tries the default once and keeps your preference for the next launch.
+The banner tells you which shortcut works now.
+
+![A temporary shortcut is available while the preferred shortcut is saved](images/hotkey-fallback.png)
+
+If neither works, Settings opens automatically, even with the recording
+overlay off. Click **Save** to try again or enter another shortcut and save.
+You can reopen Settings from the tray at any time.
+
+![Dictation unavailable with both attempted shortcuts listed](images/hotkey-unavailable.png)
+
+If registration fails on Save, other valid changes still apply. Settings
+stays open and any working shortcut stays active. If none was active, murmur
+tries the default next, unless you already tried it.
+
+![A failed retry leaves the hotkey preference unchanged](images/hotkey-retry.png)
+
+During recording or processing, finish the dictation before changing
+shortcuts. Click **Save** again once murmur is idle.
+
+![Shortcut change deferred while dictation is busy](images/hotkey-busy.png)
+
 ## Persistent configuration
 
 The configuration file is `%APPDATA%\murmur\config.json`. murmur creates the
@@ -104,8 +133,8 @@ of saved settings. Invalid fields return to their defaults while valid settings
 and unknown keys are preserved. The original file is backed up using the same
 `config.corrupt-*.json` naming pattern. A one-row amber banner above the Settings
 tabs says what happened, such as `Hotkey reset` with the old and new value, or
-`3 settings repaired` with their names. The same banner reports a startup hotkey
-reset. When there is more than one repair or a backup file, **Details** opens a
+`3 settings repaired` with their names. When there is more than one repair
+or a backup file, **Details** opens a
 small window listing each setting's saved value and its replacement, the backup
 file name, and an **Open folder** button. Closing Settings without dismissing the
 banner keeps it for the next Settings visit during the same app run. **Dismiss**

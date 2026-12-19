@@ -1146,6 +1146,71 @@ def test_save_stamps_logging_consent_and_enables_logger(monkeypatch):
     assert info_calls[0][1] == {"parent": window.root}
 
 
+@pytest.mark.parametrize("preferred", ["ctrl+alt+p", DEFAULT_CONFIG["hotkey"]])
+def test_no_active_hotkey_lists_each_failed_shortcut_once(autostart_window, preferred):
+    window = autostart_window
+    window._hotkey_banner = Mock()
+    window._show_hotkey_status(preferred, None)
+
+    text = window._hotkey_banner.configure.call_args.kwargs["text"]
+    assert "Dictation unavailable" in text
+    assert text.count(preferred) == text.count(DEFAULT_CONFIG["hotkey"]) == 1
+    assert "Change Hotkey or click Save to retry" in text
+
+
+@pytest.mark.parametrize(
+    ("active", "result"),
+    [(None, "failed"), (DEFAULT_CONFIG["hotkey"], "failed"), ("ctrl+u", "busy")],
+)
+def test_save_retries_preferred_and_keeps_other_changes_on_failure(
+    autostart_window, monkeypatch, active, result
+):
+    window = autostart_window
+    monkeypatch.setattr(settings_module, "is_autostart_enabled", lambda: False)
+    monkeypatch.setattr(settings_module, "is_hotkey_valid", lambda value: False)
+    manager = Mock(active_hotkey=active)
+    notify = Mock()
+    window._hotkeys = manager, notify
+    window._hotkey_banner = Mock()
+    window.config.hotkey = "ctrl+alt+p"
+    window.hotkey_var.set(window.config.hotkey)
+    window.diagnostic_logging_var.set(True)
+    manager.apply_hotkey.side_effect = lambda key, save: (
+        result if save(False) else "unsaved"
+    )
+
+    window._save()
+
+    assert manager.apply_hotkey.call_args.args[0] == window.config.hotkey
+    assert "hotkey" not in dict(window.config.set_calls)
+    assert window.config.diagnostic_logging
+    settings_module.diagnostics.configure.assert_called_once_with(
+        enabled=True, debug=False
+    )
+    window._close.assert_not_called()
+    settings_module.messagebox.showinfo.assert_not_called()
+    notify.assert_called_once_with()
+    text = window._hotkey_banner.configure.call_args.kwargs["text"]
+    if result == "busy":
+        assert "idle" in text
+        assert "Could not register" not in text
+    else:
+        assert window.config.hotkey in text
+    assert (f"Using {active}" if active else "Dictation unavailable") in text
+    assert "Other settings saved" in text
+
+    window.hotkey_var.set("ctrl+alt+y")
+    manager.apply_hotkey.side_effect = lambda key, save: (
+        "saved" if save(True) else "unsaved"
+    )
+    window._save()
+
+    assert window.config.hotkey == "ctrl+alt+y"
+    assert notify.call_count == 2
+    assert "Restart" not in settings_module.messagebox.showinfo.call_args.args[1]
+    window._close.assert_called_once_with()
+
+
 def test_save_rejects_invalid_hotkey_without_persisting_changes(monkeypatch):
     config = FakeConfig()
     logger = FakeLogger()

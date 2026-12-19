@@ -8,11 +8,12 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
+from typing import Literal
 
 import keyboard
 
 from . import diagnostics
-from .config import ConfigError, get_config
+from .config import DEFAULT_CONFIG, get_config
 
 
 def is_hotkey_valid(hotkey: str) -> bool:
@@ -130,6 +131,24 @@ class _ChordGuard:
         return True
 
 
+@dataclass
+class _Binding:
+    hotkey: str
+    keys: set[int]
+    guard: _ChordGuard | None
+    remove: Callable[[], None] | None = None
+
+    def matches(self, hotkey: str) -> bool:
+        return self.hotkey.casefold() == hotkey.casefold()
+
+
+def _remove_hook(remove: Callable[[], None]) -> None:
+    try:
+        remove()
+    except Exception as exc:
+        diagnostics.warning("Failed to remove hotkey hook.", exception=exc)
+
+
 class HotkeyManager:
     """
     Manages global hotkey registration and state.
@@ -144,9 +163,10 @@ class HotkeyManager:
         self._on_start: Callable[[RecordingRequest], None] | None = None
         self._on_stop: Callable[[RecordingRequest, bool], None] | None = None
         self._on_state_change: Callable[[HotkeyState], None] | None = None
-        self._hotkey_registered: bool = False
-        self._removers: list[Callable[[], None]] = []
-        self._guard: _ChordGuard | None = None
+        self._binding: _Binding | None = None
+        self._key_hooks: dict[int, Callable[[], None]] = {}
+        self._binding_lock = threading.Lock()
+        self._changing = False
         self._lock = threading.Lock()
         self._request: RecordingRequest | None = None
         self._stopped = False
@@ -168,17 +188,79 @@ class HotkeyManager:
         Returns:
             True if registration successful, False otherwise.
         """
-        if self._hotkey_registered:
-            self.unregister()
+        with self._binding_lock:
+            with self._lock:
+                self._changing = True
+                self._on_start = on_start
+                self._on_stop = on_stop
+                self._on_state_change = on_state_change
+            try:
+                self._activate(self._candidate(self.config.hotkey.strip()))
+                return self.is_registered()
+            finally:
+                self._changing = False
 
-        self._on_start = on_start
-        self._on_stop = on_stop
-        self._on_state_change = on_state_change
+    @property
+    def active_hotkey(self) -> str | None:
+        """Shortcut currently listening, independent of the saved preference."""
+        binding = self._binding
+        return binding.hotkey if binding else None
 
+    def apply_hotkey(
+        self, preferred: str, save: Callable[[bool], bool]
+    ) -> Literal["saved", "failed", "busy", "unsaved"]:
+        """Save other settings even when we cannot apply the requested shortcut."""
+        preferred = preferred.strip()
+        with self._binding_lock:
+            if (
+                self._binding
+                and self._binding.matches(preferred)
+                and preferred == self.config.hotkey
+            ):
+                return "saved" if save(True) else "unsaved"
+
+            with self._lock:
+                busy = self._stopped or self._state != HotkeyState.IDLE
+                self._changing = not busy
+            if busy:
+                return "busy" if save(False) else "unsaved"
+
+            try:
+                candidate = self._candidate(preferred)
+                if candidate is None or not candidate.matches(preferred):
+                    self._activate(candidate)
+                    return "failed" if save(False) else "unsaved"
+                try:
+                    if not save(True):
+                        return "unsaved"
+                    self._activate(candidate)
+                    return "saved"
+                finally:
+                    if candidate is not self._binding:
+                        self._discard(candidate)
+            finally:
+                self._changing = False
+
+    def _candidate(self, preferred: str) -> _Binding | None:
+        if self._binding and self._binding.matches(preferred):
+            return self._binding
+        binding = self._install(preferred)
+        if binding is not None or self._binding is not None:
+            return binding or self._binding
+        default = str(DEFAULT_CONFIG["hotkey"])
+        return (
+            self._install(default)
+            if preferred.casefold() != default.casefold()
+            else None
+        )
+
+    def _install(self, hotkey: str) -> _Binding | None:
         try:
-            steps = keyboard.parse_hotkey_combinations(self.config.hotkey)
-            # Sequence hotkeys need their key-up events to advance library state.
-            activation_keys = (
+            if not hotkey:
+                raise ValueError("Empty hotkey")
+            steps = keyboard.parse_hotkey_combinations(hotkey)
+            # Sequences need their releases to advance the library's state.
+            keys = (
                 {
                     scan_code
                     for combination in steps[0]
@@ -188,49 +270,57 @@ class HotkeyManager:
                 if len(steps) == 1
                 else set()
             )
-            # Modifier-only hotkeys have no activation key to guard.
-            if activation_keys:
-                guard = _ChordGuard()
-                self._guard = guard
-                for scan_code in sorted(activation_keys):
-                    # keyboard tracks hooks by callback, so each key needs its own.
-                    self._removers.append(
-                        keyboard.hook_key(
-                            scan_code,
-                            lambda event: guard.allow(event),
-                            suppress=True,
-                        )
-                    )
-            self._removers.append(
-                keyboard.add_hotkey(
-                    self.config.hotkey, self._on_hotkey_pressed, suppress=True
+            binding = _Binding(hotkey, keys, _ChordGuard() if keys else None)
+            # keyboard tracks removers by scan code. Reuse shared hooks until
+            # the old or proposed binding is retired, or removal can leak a hook.
+            for code in sorted(keys - self._key_hooks.keys()):
+                self._key_hooks[code] = keyboard.hook_key(
+                    code, lambda event: self._allow_key(event), suppress=True
                 )
+            binding.remove = keyboard.add_hotkey(
+                hotkey, lambda: self._on_hotkey_pressed(binding), suppress=True
             )
-            self._hotkey_registered = True
             diagnostics.info("Hotkey registered successfully.")
-            return True
-        except Exception as e:
-            self.unregister()
-            diagnostics.warning("Failed to register hotkey.", exception=e)
-            return False
+            return binding
+        except Exception as exc:
+            self._prune_keys()
+            diagnostics.warning("Failed to register hotkey.", exception=exc)
+            return None
+
+    def _allow_key(self, event: keyboard.KeyboardEvent) -> bool:
+        binding = self._binding
+        if binding and binding.guard and event.scan_code in binding.keys:
+            return binding.guard.allow(event)
+        return True
+
+    def _prune_keys(self) -> None:
+        keep = self._binding.keys if self._binding else set()
+        for code in self._key_hooks.keys() - keep:
+            _remove_hook(self._key_hooks.pop(code))
+
+    def _discard(self, binding: _Binding) -> None:
+        if binding.remove:
+            _remove_hook(binding.remove)
+        self._prune_keys()
+
+    def _activate(self, binding: _Binding | None) -> None:
+        with self._lock:
+            previous = self._binding
+            self._binding = binding
+        if previous and previous is not binding:
+            self._discard(previous)
 
     def unregister(self) -> None:
         """Unregister the global hotkey."""
-        for remove in reversed(self._removers):
-            try:
-                remove()
-            except Exception as exc:
-                diagnostics.warning("Failed to remove hotkey hook.", exception=exc)
-        self._removers.clear()
-        self._guard = None
-        self._hotkey_registered = False
+        with self._binding_lock:
+            self._activate(None)
 
-    def _on_hotkey_pressed(self) -> bool:
+    def _on_hotkey_pressed(self, binding: _Binding | None = None) -> bool:
         """Handle hotkey press event."""
         with self._lock:
-            if self._stopped:
+            if self._stopped or self._changing or binding is not self._binding:
                 return True
-            guard = self._guard
+            guard = binding.guard if binding else None
             if guard is not None and not guard.claim():
                 return True
             if self._state == HotkeyState.IDLE:
@@ -304,39 +394,7 @@ class HotkeyManager:
 
     def is_registered(self) -> bool:
         """Check if the hotkey is registered."""
-        return self._hotkey_registered
-
-    def update_hotkey(self, new_hotkey: str) -> bool:
-        """
-        Update the registered hotkey.
-
-        Args:
-            new_hotkey: The new hotkey combination to register.
-
-        Returns:
-            True if successful, False otherwise.
-        """
-        # Store callbacks
-        on_start = self._on_start
-        on_stop = self._on_stop
-        on_state_change = self._on_state_change
-        normalized_hotkey = new_hotkey.strip()
-
-        if not is_hotkey_valid(normalized_hotkey):
-            return False
-
-        # Unregister old hotkey
-        self.unregister()
-
-        # Update config
-        try:
-            self.config.set("hotkey", normalized_hotkey)
-        except ConfigError as exc:
-            diagnostics.warning("Failed to update hotkey.", exception=exc)
-            return False
-
-        # Re-register with new hotkey
-        return self.register(on_start, on_stop, on_state_change)
+        return self._binding is not None
 
 
 def wait_for_exit() -> None:

@@ -27,6 +27,7 @@ def overlay_calls(monkeypatch):
     settings_gui = pytest.importorskip("src.settings_gui")
     monkeypatch.setattr(main_module, "get_usage_stats", lambda: None)
     monkeypatch.setattr(main_module, "capture_build_info_in_background", lambda: None)
+    monkeypatch.setattr(settings_gui, "set_hotkey_manager", lambda *args: None)
     calls = []
     monkeypatch.setattr(
         settings_gui,
@@ -228,13 +229,8 @@ class FakeStartupConfig:
         self.start_with_windows = False
         self.ollama_enabled = False
         self.ollama_preload_model = True
-        self.set_calls = []
         self.added_notices = []
         self._startup_notice = startup_notice
-
-    def set(self, key, value):
-        self.set_calls.append((key, value))
-        setattr(self, key, value)
 
     def get_startup_notice(self):
         return self._startup_notice
@@ -244,14 +240,17 @@ class FakeStartupConfig:
 
 
 class FakeStartupHotkeyManager:
-    def __init__(self, config, should_succeed):
+    def __init__(self, config, active_hotkey):
         self.config = config
-        self.should_succeed = should_succeed
+        self.active_hotkey = active_hotkey
         self.register_calls = []
 
     def register(self, on_start=None, on_stop=None, on_state_change=None):
         self.register_calls.append(self.config.hotkey)
-        return self.should_succeed(self.config.hotkey)
+        return self.active_hotkey is not None
+
+    def get_state(self):
+        return HotkeyState.IDLE
 
     def unregister(self):
         return None
@@ -275,6 +274,7 @@ def make_start_app(config, hotkey_manager):
     app = MurmurApp.__new__(MurmurApp)
     app.config = config
     app.hotkey_manager = hotkey_manager
+    app.tray = FakeTray()
     app.transcriber = FakeTranscriber()
     app.logger = FakeLogger()
     app._running = False
@@ -468,7 +468,7 @@ def test_init_preloads_whisper_and_reconciles_autostart(
 def test_start_is_ready_while_ollama_warmup_is_blocked(overlay_calls):
     config = FakeStartupConfig(DEFAULT_CONFIG["hotkey"])
     config.ollama_enabled = True
-    manager = FakeStartupHotkeyManager(config, lambda hotkey: True)
+    manager = FakeStartupHotkeyManager(config, config.hotkey)
     app = make_start_app(config, manager)
     warmup_started = threading.Event()
     release_warmup = threading.Event()
@@ -502,7 +502,7 @@ def test_start_skips_ollama_warmup_when_not_configured(
     config = FakeStartupConfig(DEFAULT_CONFIG["hotkey"])
     config.ollama_enabled = ollama_enabled
     config.ollama_preload_model = ollama_preload_model
-    app = make_start_app(config, FakeStartupHotkeyManager(config, lambda hotkey: True))
+    app = make_start_app(config, FakeStartupHotkeyManager(config, config.hotkey))
 
     app.start()
 
@@ -561,7 +561,7 @@ def test_optional_microphone_warmup_precedes_hotkey_registration(
     warmup_fails, overlay_calls
 ):
     config = FakeStartupConfig(DEFAULT_CONFIG["hotkey"])
-    manager = FakeStartupHotkeyManager(config, lambda hotkey: True)
+    manager = FakeStartupHotkeyManager(config, config.hotkey)
     app = make_start_app(config, manager)
     prepared = []
 
@@ -580,61 +580,39 @@ def test_optional_microphone_warmup_precedes_hotkey_registration(
     assert overlay_calls == [(main_module.HIDDEN, 0, "")]
 
 
-def test_start_recovers_from_invalid_configured_hotkey(monkeypatch, overlay_calls):
-    config = FakeStartupConfig("not-a-real-key")
-    hotkey_manager = FakeStartupHotkeyManager(
-        config, lambda hotkey: hotkey == DEFAULT_CONFIG["hotkey"]
-    )
-    app = make_start_app(config, hotkey_manager)
-
-    monkeypatch.setattr(
-        main_module,
-        "is_hotkey_valid",
-        lambda hotkey: hotkey == DEFAULT_CONFIG["hotkey"],
-    )
+def test_start_reports_temporary_shortcut_without_resetting_preference(overlay_calls):
+    config = FakeStartupConfig("ctrl+alt+m")
+    manager = FakeStartupHotkeyManager(config, DEFAULT_CONFIG["hotkey"])
+    app = make_start_app(config, manager)
 
     app.start()
 
-    assert hotkey_manager.register_calls == [
-        "not-a-real-key",
-        DEFAULT_CONFIG["hotkey"],
-    ]
-    assert config.set_calls == [("hotkey", DEFAULT_CONFIG["hotkey"])]
-    assert config.added_notices == [
-        ("hotkey", "not-a-real-key", "ctrl+shift+space", "was invalid")
-    ]
+    assert config.hotkey == "ctrl+alt+m"
+    assert not config.added_notices
+    assert app.tray.statuses == ["Ready"]
     assert overlay_calls == [
-        (main_module.NOTICE, 0, "Hotkey reset to ctrl+shift+space")
+        (main_module.NOTICE, 0, "Using temporary shortcut ctrl+shift+space")
     ]
 
 
-def test_start_exits_when_valid_hotkey_registration_still_fails(
-    monkeypatch, capsys, overlay_calls
+def test_start_opens_settings_without_overlay_and_recovers_in_place(
+    monkeypatch, overlay_calls
 ):
     config = FakeStartupConfig(DEFAULT_CONFIG["hotkey"])
-    hotkey_manager = FakeStartupHotkeyManager(
-        config,
-        lambda hotkey: False,
-    )
-    app = make_start_app(config, hotkey_manager)
+    manager = FakeStartupHotkeyManager(config, None)
+    app = make_start_app(config, manager)
+    opened = []
+    monkeypatch.setattr("src.settings_gui.show_settings", lambda: opened.append(True))
 
-    monkeypatch.setattr(main_module, "is_hotkey_valid", lambda hotkey: True)
-    monkeypatch.setattr(
-        main_module.sys,
-        "exit",
-        lambda code: (_ for _ in ()).throw(SystemExit(code)),
-    )
+    app.start()
 
-    with pytest.raises(SystemExit) as exc_info:
-        app.start()
-
-    assert exc_info.value.code == 1
-    assert hotkey_manager.register_calls == [DEFAULT_CONFIG["hotkey"]]
-    assert config.set_calls == []
-    assert config.added_notices == []
+    assert app._running
+    assert opened == [True]
+    assert app.tray.statuses == ["Dictation unavailable"]
     assert overlay_calls == []
-    output = capsys.readouterr().out
-    assert "Default hotkey could not be registered" in output
+    manager.active_hotkey = "ctrl+m"
+    app._refresh_hotkey_status()
+    assert app.tray.statuses[-1] == "Ready"
 
 
 def test_start_preserves_config_recovery_notice_for_settings(overlay_calls):
@@ -645,7 +623,7 @@ def test_start_preserves_config_recovery_notice_for_settings(overlay_calls):
             restored_defaults=True,
         ),
     )
-    hotkey_manager = FakeStartupHotkeyManager(config, lambda hotkey: True)
+    hotkey_manager = FakeStartupHotkeyManager(config, config.hotkey)
     app = make_start_app(config, hotkey_manager)
 
     app.start()
@@ -691,18 +669,10 @@ def test_hotkey_pre_dispatch_cancel_does_not_poison_next_attempt(
         return HeldThread(target=target, args=args)
 
     monkeypatch.setattr("src.hotkey.threading.Thread", hold_dispatch)
-    manager = HotkeyManager.__new__(HotkeyManager)
-    manager.config = SimpleNamespace(hotkey="ctrl+shift+space")
-    manager._state = HotkeyState.IDLE
+    manager = HotkeyManager()
     manager._on_start = app._on_recording_start
     manager._on_stop = app._on_recording_stop
     manager._on_state_change = app._on_state_change
-    manager._hotkey_registered = False
-    manager._removers = []
-    manager._guard = None
-    manager._lock = threading.Lock()
-    manager._request = None
-    manager._stopped = False
     app.hotkey_manager = manager
 
     # Complete one ordinary session so later pending callbacks cannot inherit it.
@@ -754,33 +724,6 @@ def test_hotkey_pre_dispatch_cancel_does_not_poison_next_attempt(
     assert copied == ["Fallback text.", "Fallback text."]
     assert len(app.logger.entries) == 2
     assert not queued
-
-
-def test_start_recovers_from_runtime_hotkey_registration_failure(
-    monkeypatch, overlay_calls
-):
-    config = FakeStartupConfig("ctrl+alt+space")
-    hotkey_manager = FakeStartupHotkeyManager(
-        config,
-        lambda hotkey: hotkey == DEFAULT_CONFIG["hotkey"],
-    )
-    app = make_start_app(config, hotkey_manager)
-
-    monkeypatch.setattr(main_module, "is_hotkey_valid", lambda hotkey: True)
-
-    app.start()
-
-    assert hotkey_manager.register_calls == [
-        "ctrl+alt+space",
-        DEFAULT_CONFIG["hotkey"],
-    ]
-    assert config.set_calls == [("hotkey", DEFAULT_CONFIG["hotkey"])]
-    assert config.added_notices == [
-        ("hotkey", "ctrl+alt+space", "ctrl+shift+space", "couldn't be registered")
-    ]
-    assert overlay_calls == [
-        (main_module.NOTICE, 0, "Hotkey reset to ctrl+shift+space")
-    ]
 
 
 def test_finalize_recording_uses_live_transcript_before_offline_fallback(
