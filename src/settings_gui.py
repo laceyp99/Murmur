@@ -1509,6 +1509,7 @@ class SettingsWindow:
     ) -> None:
         self._microphone_test = test
         self._meter_ballistics = MeterBallistics()
+        self._meter_capturing = False
         self.microphone_test_button = ctk.CTkButton(
             controls,
             text=_MICROPHONE_TEST_TEXT,
@@ -1583,9 +1584,12 @@ class SettingsWindow:
                 "Microphone disconnected." if reading.disconnected else ""
             )
         capturing = self._microphone_test.capture_active()
-        self.microphone_test_button.configure(
-            state="disabled" if capturing else "normal"
-        )
+        if capturing != self._meter_capturing:
+            # Reconfiguring redraws the button and drops its hover color.
+            self._meter_capturing = capturing
+            self.microphone_test_button.configure(
+                state="disabled" if capturing else "normal"
+            )
         level = self._meter_ballistics.update(reading.peak_dbfs, time.monotonic())
         self._draw_microphone_meter(level, disabled=capturing)
         self.root.after(_METER_POLL_MS, self._poll_microphone_test)

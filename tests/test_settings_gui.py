@@ -1800,6 +1800,7 @@ def make_microphone_test_window(test):
     window._microphone_test = test
     window._microphone_test_running = False
     window._meter_ballistics = settings_module.MeterBallistics()
+    window._meter_capturing = False
     window._microphone_choices = {
         "System default": None,
         "Headset (WASAPI)": {"name": "Headset", "hostapi": "WASAPI"},
@@ -1852,12 +1853,18 @@ def test_microphone_test_reports_disconnect_and_greys_out_during_capture():
     window.microphone_test_status.configure.assert_called_with(
         text="Microphone disconnected."
     )
-    window.microphone_test_button.configure.assert_any_call(text="Test microphone")
-    window.microphone_test_button.configure.assert_called_with(state="normal")
+    window.microphone_test_button.configure.assert_called_with(text="Test microphone")
 
     test.reading = MeterReading(running=False)
     test.capturing = True
     window._poll_microphone_test()
+    window._poll_microphone_test()
 
-    window.microphone_test_button.configure.assert_called_with(state="disabled")
+    # Only the change reconfigures the button, which would reset its hover color.
+    state_calls = [
+        call
+        for call in window.microphone_test_button.configure.call_args_list
+        if "state" in call.kwargs
+    ]
+    assert [call.kwargs for call in state_calls] == [{"state": "disabled"}]
     assert window._draw_microphone_meter.call_args.kwargs == {"disabled": True}
