@@ -7,6 +7,13 @@ Release versions are declared in `pyproject.toml`.
 
 ## [Unreleased]
 
+## [0.2.16] - 2026-12-20
+
+### Added
+
+- The recording pill shows how long you have been recording. In the last 15 seconds before your maximum recording duration, the timer turns amber and counts down.
+- After you stop, the pill shows `Transcribing`, then `Cleaning up` while optional Ollama cleanup runs. With cleanup off, it stays on `Transcribing`.
+
 ## [0.2.15] - 2026-12-19
 
 ### Added
