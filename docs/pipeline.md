@@ -23,7 +23,7 @@ flowchart LR
     Refresh["Settings Refresh or stopped input"] --> DeferredRefresh["Refresh PortAudio after stream closes"]
     DeferredRefresh --> InputResolver
     Recorder --> CaptureCommit{"Commit capture before cancellation?"}
-    CaptureCommit -->|yes| OverlayRecording["Show loudness bars"]
+    CaptureCommit -->|yes| OverlayRecording["Show timer and loudness bars"]
     OverlayRecording --> LiveWorker["Start live transcription worker"]
     LiveWorker --> LiveVad["Start live VAD worker;<br/>replay buffered opening audio in order"]
     LiveVad --> MediaPause["Optional media check and pause<br/>on a separate thread"]
@@ -35,6 +35,7 @@ flowchart LR
     Exit["Exit, Ctrl+C, or application error"] --> DeliveryClaimed{"Delivery already claimed?"}
     OverlayRecording --> Cancel["Pill X or tray Cancel dictation"]
     OverlayProcessing --> Cancel
+    OverlayCleaning --> Cancel
     Cancel --> DeliveryClaimed
     DeliveryClaimed -->|yes| FinishClaimed["Allow claimed copy and saving;<br/>quit if Exit"]
     DeliveryClaimed -->|no| Discard["Stop capture, restore owned playback,<br/>discard queued work and suppress output"]
@@ -55,7 +56,7 @@ flowchart LR
 
     HotkeyStop["Second press after capture starts"] --> AppStop["MurmurApp._on_recording_stop"]
     AppStop --> StopRecorder["Stop recorder and return AudioData"]
-    StopRecorder --> OverlayProcessing["Show processing spinner"]
+    StopRecorder --> OverlayProcessing["Show spinner and Transcribing"]
     StopRecorder --> StopLive["Stop and drain live workers"]
     StopLive --> LiveDecision{"Live path healthy and non-empty?"}
     Accumulator --> LiveDecision
@@ -69,6 +70,8 @@ flowchart LR
     FullPrepare --> FullClip["Whisper full clip"]
     OfflineWhisper --> OfflineCleanup["transcribe_segments<br/>Whisper + join + cleanup"]
     FullClip --> OfflineCleanup
+    LiveCleanup -.->|Ollama request starts| OverlayCleaning["Show spinner and Cleaning up"]
+    OfflineCleanup -.->|Ollama request starts| OverlayCleaning
 
     LiveCleanup --> ClaimDelivery{"Claim delivery before cancellation?"}
     OfflineCleanup --> ClaimDelivery
@@ -263,11 +266,16 @@ Silence is a row of dots. Loudness is computed locally from the recording
 already in memory, and is never logged, saved, or sent anywhere. If it cannot be
 read, the pill shows dots and recording continues.
 
+A timer left of the bars shows the recording time as `m:ss`. In the last 15
+seconds before `max_recording_duration`, it becomes an amber countdown (`15s`
+down to `1s`). The pill keeps one width for the whole recording.
+
 | Session moment | Overlay |
 | --- | --- |
 | Preparing, or preparation cancelled before capture commits | No recording pill |
-| Capture started and committed before cancellation | Scrolling loudness bars and X |
-| Capture stopped by hotkey or maximum duration | Smaller pill with a loading spinner and X |
+| Capture started and committed before cancellation | Recording timer, scrolling loudness bars, and X |
+| Capture stopped by hotkey or maximum duration | Loading spinner, `Transcribing`, and X |
+| Optional Ollama cleanup request starts | Same pill with `Cleaning up`; skipped when cleanup is off or unavailable |
 | User cancels before delivery | `Cancelled`, visible until workers finish and for at least 1 second |
 | Exit | Overlay closes; no late recording or result feedback |
 | Final text copied to the clipboard | Checkmark and `Copied to clipboard`, hidden after about 2 seconds |

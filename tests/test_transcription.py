@@ -140,11 +140,15 @@ def test_finalize_observes_local_and_optional_cleanup_once(mode, monkeypatch):
     )
     if mode == "unavailable":
         monkeypatch.setattr(transcriber, "_get_llm_post_processor", lambda: None)
+    cleanup_starts = []
+    transcriber.set_cleanup_start_callback(lambda: cleanup_starts.append(True))
     events = []
     text = "" if mode == "empty" else "Private dictated sentence."
     with observe_transcription(events.append):
         result = transcriber.finalize_text(text)
     assert result.text == text
+    # The overlay says "Cleaning up" only when an Ollama request goes out.
+    assert cleanup_starts == ([True] if mode in {"failure", "applied"} else [])
     # Training data and usage statistics must agree on the cleanup outcome.
     assert result.cleanup_status == events[-1]["outcome"]
     assert result.cleanup_model == (
@@ -632,6 +636,22 @@ def test_finalize_text_uses_llm_post_processor_when_enabled():
 
     assert result == FinalTranscript("Hello, world!", "Hello world.", "success")
     assert fake_processor.calls == ["Hello world."]
+
+
+def test_failing_cleanup_start_callback_does_not_block_cleanup():
+    config = FakeConfig()
+    config.ollama_enabled = True
+    fake_processor = FakeLLMPostProcessor(response="Hello, world!")
+    transcriber = Transcriber(
+        config=config, device="cpu", llm_post_processor=fake_processor
+    )
+
+    def broken() -> None:
+        raise RuntimeError("overlay failure")
+
+    transcriber.set_cleanup_start_callback(broken)
+
+    assert transcriber.finalize_text("hello world").text == "Hello, world!"
 
 
 def test_finalize_segment_texts_sends_period_light_text_to_llm():

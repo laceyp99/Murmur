@@ -303,6 +303,7 @@ _NOTICE_HOVER = ("#F0DCA9", "#57421E")
 _overlay_cancel_callback: Callable[[int | None], None] | None = None
 _overlay_recovery_callback: Callable[[int, bool], None] | None = None
 _overlay_audio_source: Callable[[int], list[np.ndarray]] | None = None
+_overlay_recording_limit: float | None = None
 _settings_failure_callback: Callable[[], None] | None = None
 _hotkeys: tuple[HotkeyManager, Callable[[], None]] | None = None
 
@@ -331,6 +332,12 @@ def set_overlay_audio_source(
     """Register where the overlay reads recent audio blocks for its bars."""
     global _overlay_audio_source
     _overlay_audio_source = source
+
+
+def set_overlay_recording_limit(seconds: float | None) -> None:
+    """Register the maximum recording duration the overlay counts down to."""
+    global _overlay_recording_limit
+    _overlay_recording_limit = seconds
 
 
 def _read_overlay_audio(count: int) -> list[np.ndarray]:
@@ -669,6 +676,7 @@ def _run_settings_ui(return_focus: bool = False) -> None:
             on_cancel=_dispatch_overlay_cancel,
             on_recovery=_overlay_recovery_callback,
             audio_source=_read_overlay_audio,
+            recording_limit=lambda: _overlay_recording_limit,
         )
 
         def process_requests() -> None:
