@@ -101,7 +101,7 @@ def test_recording_shows_bars_and_keeps_animating():
 
     assert overlay.request(RECORDING, session=1) is True
     [view] = views
-    assert view.shown[0][:2] == (RECORDING, "")
+    assert view.shown[0][0] == RECORDING
     assert master.delays() == [overlay_module.ANIMATION_FRAME_MS]
 
     master.fire(overlay_module.ANIMATION_FRAME_MS)
@@ -110,6 +110,74 @@ def test_recording_shows_bars_and_keeps_animating():
     assert view.shown[1][0] == RECORDING
     assert view.shown[1][2] > view.shown[0][2]
     assert master.delays() == [overlay_module.ANIMATION_FRAME_MS]
+
+
+@pytest.mark.parametrize(
+    ("elapsed", "limit", "text"),
+    [
+        (0.0, 300.0, "0:00"),
+        (42.9, 300.0, "0:42"),
+        (125.0, None, "2:05"),
+        (284.9, 300.0, "4:44"),
+        (285.0, 300.0, "15s"),
+        (285.5, 300.0, "15s"),
+        (299.9, 300.0, "1s"),
+        (300.4, 300.0, "1s"),
+    ],
+)
+def test_recording_timer_counts_up_then_down_before_the_limit(elapsed, limit, text):
+    assert overlay_module.recording_timer_text(elapsed, limit) == text
+
+
+def test_recording_pill_counts_down_to_the_limit_and_resets_each_session():
+    master = FakeMaster()
+    now = [0.0]
+    overlay = RecordingOverlay(
+        master,
+        view_factory=FakeView,
+        clock=lambda: now[0],
+        recording_limit=lambda: 30.0,
+    )
+
+    overlay.request(RECORDING, 1)
+    for now[0] in (14.0, 16.0):
+        master.fire(overlay_module.ANIMATION_FRAME_MS)
+    overlay.request(RECORDING, 2)
+
+    assert [message for _state, message, _elapsed in overlay._view.shown] == [
+        "0:00",
+        "0:14",
+        "14s",
+        "0:00",
+    ]
+
+
+def test_recording_timer_survives_an_unreadable_limit():
+    def broken_limit():
+        raise RuntimeError("config broke")
+
+    overlay = RecordingOverlay(
+        FakeMaster(),
+        view_factory=FakeView,
+        clock=lambda: 290.0,
+        recording_limit=broken_limit,
+    )
+
+    assert overlay.request(RECORDING, 1) is True
+    assert overlay._view.shown[-1][1] == "0:00"
+
+
+@pytest.mark.parametrize(("timer", "amber"), [("0:42", False), ("15s", True)])
+def test_only_the_countdown_is_drawn_in_amber(timer, amber):
+    font = overlay_module._load_font(1)
+    size = overlay_module.overlay_size(RECORDING, 40, 1)
+    image = overlay_module.render_pill(
+        RECORDING, timer, 0.0, [], size, 1, font, hover=None
+    )
+    pixels = np.asarray(image)[..., :3].astype(int)
+    amber_rgb = np.array([0xFB, 0xBF, 0x24])
+
+    assert bool((np.abs(pixels - amber_rgb).sum(axis=-1) < 40).any()) is amber
 
 
 def test_audio_level_maps_silence_to_zero_and_rises_with_loudness():
@@ -389,15 +457,16 @@ def test_close_cancels_timers_and_destroys_window():
 
 
 def test_overlay_size_fits_each_state_and_scale():
-    recording = overlay_module.overlay_size(RECORDING, 0, 1.0)
+    recording = overlay_module.overlay_size(RECORDING, 32, 1.0)
     processing = overlay_module.overlay_size(PROCESSING, 80, 1.0)
     success = overlay_module.overlay_size(SUCCESS, 120, 1.0)
 
-    assert recording == (170, 36)
+    # The timer adds its text and one gap to the left of the waveform.
+    assert recording == (170 + 8 + 32, 36)
     # Spinner and label on the left, then the cancel button.
     assert processing == (2 * 14 + 16 + 8 + 38 + 80, 36)
     assert success == (2 * 14 + 16 + 8 + 120, 36)
-    assert overlay_module.overlay_size(RECORDING, 0, 1.5) == (255, 54)
+    assert overlay_module.overlay_size(RECORDING, 48, 1.5) == (315, 54)
 
 
 def test_cancelled_waits_for_workers_and_preserves_minimum_display_time():
@@ -605,7 +674,7 @@ def test_pill_draws_and_resizes_a_real_windows_window(monkeypatch):
     )
     try:
         for state, expected in (
-            (RECORDING, (875, 988, 1045, 1024)),
+            (RECORDING, (853, 988, 1066, 1024)),
             (PROCESSING, (878, 988, 1042, 1024)),
         ):
             view.show(state, "", 0.0, [0.5] * HISTORY_BARS)

@@ -175,6 +175,7 @@ class MurmurApp:
             set_hotkey_manager,
             set_overlay_audio_source,
             set_overlay_cancel_callback,
+            set_overlay_recording_limit,
             set_overlay_recovery_callback,
             set_settings_failure_callback,
         )
@@ -183,6 +184,7 @@ class MurmurApp:
         set_overlay_cancel_callback(self._on_recording_cancel)
         set_overlay_recovery_callback(self._on_recovery)
         set_overlay_audio_source(lambda count: self.recorder.recent_blocks(count))
+        set_overlay_recording_limit(self.recorder.max_recording_duration)
         self.transcriber.set_cleanup_start_callback(
             lambda: self._show_overlay(PROCESSING, PROCESSING_CLEANING_UP)
         )

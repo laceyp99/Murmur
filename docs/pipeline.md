@@ -23,7 +23,7 @@ flowchart LR
     Refresh["Settings Refresh or stopped input"] --> DeferredRefresh["Refresh PortAudio after stream closes"]
     DeferredRefresh --> InputResolver
     Recorder --> CaptureCommit{"Commit capture before cancellation?"}
-    CaptureCommit -->|yes| OverlayRecording["Show loudness bars"]
+    CaptureCommit -->|yes| OverlayRecording["Show timer and loudness bars"]
     OverlayRecording --> LiveWorker["Start live transcription worker"]
     LiveWorker --> LiveVad["Start live VAD worker;<br/>replay buffered opening audio in order"]
     LiveVad --> MediaPause["Optional media check and pause<br/>on a separate thread"]
@@ -266,10 +266,14 @@ Silence is a row of dots. Loudness is computed locally from the recording
 already in memory, and is never logged, saved, or sent anywhere. If it cannot be
 read, the pill shows dots and recording continues.
 
+A timer left of the bars shows the recording time as `m:ss`. In the last 15
+seconds before `max_recording_duration`, it becomes an amber countdown (`15s`
+down to `1s`). The pill keeps one width for the whole recording.
+
 | Session moment | Overlay |
 | --- | --- |
 | Preparing, or preparation cancelled before capture commits | No recording pill |
-| Capture started and committed before cancellation | Scrolling loudness bars and X |
+| Capture started and committed before cancellation | Recording timer, scrolling loudness bars, and X |
 | Capture stopped by hotkey or maximum duration | Loading spinner, `Transcribing`, and X |
 | Optional Ollama cleanup request starts | Same pill with `Cleaning up`; skipped when cleanup is off or unavailable |
 | User cancels before delivery | `Cancelled`, visible until workers finish and for at least 1 second |

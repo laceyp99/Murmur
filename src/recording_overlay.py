@@ -2,10 +2,10 @@
 Passive on-screen recording status overlay for murmur.
 
 Everything here runs on the shared CustomTkinter UI thread owned by
-``settings_gui``. The overlay reflects session state and microphone loudness. It
-reads recent audio from memory only to size the recording bars, never stores or
-logs it, never reads transcript text, and never takes focus. The pill accepts
-cancellation and clipboard recovery actions.
+``settings_gui``. The overlay reflects session state, recording time, and
+microphone loudness. It reads recent audio from memory only to size the recording
+bars, never stores or logs it, never reads transcript text, and never takes
+focus. The pill accepts cancellation and clipboard recovery actions.
 """
 
 from __future__ import annotations
@@ -47,6 +47,10 @@ _RECOVERY_MESSAGES = (RECOVERY_FAILED, RECOVERY_RETRY_FAILED, RECOVERY_EXPIRES)
 PROCESSING_TRANSCRIBING = "Transcribing"
 PROCESSING_CLEANING_UP = "Cleaning up"
 _PROCESSING_MESSAGES = (PROCESSING_TRANSCRIBING, PROCESSING_CLEANING_UP)
+# The recording timer turns into a countdown this many seconds before the limit.
+COUNTDOWN_SECONDS = 15
+# Digits share one width, so these are the widest timer and countdown texts.
+_TIMER_WIDTH_LABELS = ("00:00", f"{COUNTDOWN_SECONDS}s")
 SUCCESS_HIDE_MS = 2000
 ERROR_HIDE_MS = 3000
 NOTICE_HIDE_MS = 5000
@@ -83,6 +87,8 @@ _ERROR_COLOR = "#fbbf24"
 # Logical pixels at 96 DPI; scaled by the display DPI at draw time.
 _PILL_HEIGHT = 36
 _RECORDING_PILL_WIDTH = 170
+# Waveform center measured from the left of a timer-less recording pill.
+_WAVEFORM_CENTER = 67
 # The divider sits this far from the right edge, leaving room for the X.
 _CANCEL_WIDTH = 38
 _ACTION_WIDTH = 36
@@ -151,6 +157,7 @@ class RecordingOverlay:
         on_cancel: Callable[[int | None], None] | None = None,
         audio_source: Callable[[int], list[np.ndarray]] | None = None,
         on_recovery: Callable[[int, bool], None] | None = None,
+        recording_limit: Callable[[], float | None] | None = None,
     ) -> None:
         self._master = master
         self._view_factory = view_factory or OverlayWindow
@@ -167,6 +174,7 @@ class RecordingOverlay:
         self._on_cancel = on_cancel
         self._on_recovery = on_recovery
         self._audio_source = audio_source
+        self._recording_limit = recording_limit
         self._cancelled_at: float | None = None
 
     def cancel(self) -> None:
@@ -268,10 +276,24 @@ class RecordingOverlay:
 
     def _render(self) -> None:
         assert self._view is not None
-        levels = self._read_levels() if self.state == RECORDING else []
-        self._view.show(
-            self.state, self._message, self._clock() - self._started_at, levels
-        )
+        elapsed = self._clock() - self._started_at
+        if self.state == RECORDING:
+            message = recording_timer_text(elapsed, self._read_limit())
+            levels = self._read_levels()
+        else:
+            message, levels = self._message, []
+        self._view.show(self.state, message, elapsed, levels)
+
+    def _read_limit(self) -> float | None:
+        """Return the recording limit, or None to show only the timer."""
+        if self._recording_limit is None:
+            return None
+        try:
+            return self._recording_limit()
+        except Exception as exc:
+            self._recording_limit = None
+            diagnostics.warning("Overlay recording limit unavailable.", exception=exc)
+            return None
 
     def _read_levels(self) -> list[float]:
         """Return recent loudness, or nothing (a row of dots) if it is unreadable."""
@@ -475,9 +497,11 @@ class OverlayWindow:
         self._state = state
         self._message = message
         # Size for every message the state can show, so buttons stay put as it changes.
-        labels = {RECOVERY: _RECOVERY_MESSAGES, PROCESSING: _PROCESSING_MESSAGES}.get(
-            state, (message,)
-        )
+        labels = {
+            RECORDING: _TIMER_WIDTH_LABELS,
+            RECOVERY: _RECOVERY_MESSAGES,
+            PROCESSING: _PROCESSING_MESSAGES,
+        }.get(state, (message,))
         text_width = math.ceil(max(self._font.getlength(label) for label in labels))
         size = overlay_size(state, text_width, self._scale)
         image = render_pill(
@@ -539,7 +563,10 @@ def overlay_size(state: str, text_width: int, scale: float) -> tuple[int, int]:
     """Return the pill's physical size for ``state``."""
     height = round(_PILL_HEIGHT * scale)
     if state == RECORDING:
-        return round(_RECORDING_PILL_WIDTH * scale), height
+        # The timer sits left of the waveform, one icon gap away.
+        return round(
+            (_RECORDING_PILL_WIDTH + _TEXT_ICON_GAP) * scale + text_width
+        ), height
     right = {
         RECOVERY: _TEXT_ICON_GAP + 2 * _ACTION_WIDTH,
         PROCESSING: _TEXT_PADDING + _CANCEL_WIDTH,
@@ -721,7 +748,9 @@ def render_pill(
 
     icon_left = _TEXT_PADDING * unit
     if state == RECORDING:
-        _draw_history(draw, 67 * unit, center_y, levels, unit)
+        # The waveform keeps its place relative to the X as the timer adds width.
+        waveform_x = width - (_RECORDING_PILL_WIDTH - _WAVEFORM_CENTER) * unit
+        _draw_history(draw, waveform_x, center_y, levels, unit)
     elif state == PROCESSING:
         _draw_spinner(draw, icon_left + 8 * unit, center_y, elapsed, unit)
     elif state == SUCCESS:
@@ -754,12 +783,19 @@ def render_pill(
 
     image = image.reduce(_SUPERSAMPLE)
     if message:
+        if state == RECORDING:
+            # The timer has no icon; the countdown ("15s") is amber, "0:42" is not.
+            text_left = _TEXT_PADDING
+            color = _ERROR_COLOR if message.endswith("s") else _ICON_COLOR
+        else:
+            text_left = _TEXT_PADDING + _TEXT_ICON_SIZE + _TEXT_ICON_GAP
+            color = _ICON_COLOR
         # The font smooths itself, so text is drawn at final size to stay crisp.
         ImageDraw.Draw(image).text(
-            ((_TEXT_PADDING + _TEXT_ICON_SIZE + _TEXT_ICON_GAP) * scale, size[1] / 2),
+            (text_left * scale, size[1] / 2),
             message,
             anchor="lm",
-            fill=_ICON_COLOR,
+            fill=color,
             font=font,
         )
     return image
@@ -818,6 +854,14 @@ def _draw_x(
             2 * scale,
             _ICON_COLOR,
         )
+
+
+def recording_timer_text(elapsed: float, limit: float | None) -> str:
+    """Return ``m:ss`` elapsed, or whole seconds left (``15s``) near the limit."""
+    if limit is not None and limit - elapsed <= COUNTDOWN_SECONDS:
+        return f"{max(1, math.ceil(limit - elapsed))}s"
+    minutes, seconds = divmod(int(elapsed), 60)
+    return f"{minutes}:{seconds:02d}"
 
 
 def audio_level(block: np.ndarray) -> float:

@@ -149,6 +149,7 @@ class FakeRecorder:
         self.audio_data = audio_data
         self.stop_calls = 0
         self.sample_rate = 16000
+        self.max_recording_duration = 300.0
         self.block_callback = None
         self.block_callback_error_handler = None
         self.recording_limit_callback = None
@@ -462,6 +463,10 @@ def test_init_preloads_whisper_and_reconciles_autostart(
     app._show_overlay = lambda state, message="": shown.append((state, message))
     fake_transcriber.cleanup_start_callback()
     assert shown == [(main_module.PROCESSING, main_module.PROCESSING_CLEANING_UP)]
+    from src import settings_gui
+
+    # The overlay counts down to the recorder's limit.
+    assert settings_gui._overlay_recording_limit == 300.0
     assert identity_calls == [True]
     assert autostart_calls == [enabled]
     assert (
