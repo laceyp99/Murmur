@@ -238,13 +238,11 @@ class RecordingOverlay:
 
         if session != self._session:
             self._cancelled_at = None
+        # A new label in the same state keeps the timer and spinner running.
+        if state != self.state or session != self._session:
+            self._started_at = self._clock()
         self._cancel_jobs()
-        if self._view is None:
-            self._view = self._view_factory(self._master)
-            if hasattr(self._view, "set_cancel_callback"):
-                self._view.set_cancel_callback(self.cancel)
-            if self._on_recovery is not None:
-                self._view.set_recovery_callback(self.recover)
+        self._ensure_view()
         self._session = session
         self._stage = stage
         self.state = state
@@ -255,7 +253,6 @@ class RecordingOverlay:
             if state == SUCCESS
             else message
         )
-        self._started_at = self._clock()
         if state in {CANCELLED, CANCELLED_DONE} and self._cancelled_at is None:
             self._cancelled_at = self._started_at
         self._render()
@@ -273,6 +270,16 @@ class RecordingOverlay:
             )
             self._hide_job = self._master.after(delay, self._on_hide_timeout)
         return True
+
+    def _ensure_view(self) -> None:
+        """Create the window on the first visible request."""
+        if self._view is not None:
+            return
+        self._view = self._view_factory(self._master)
+        if hasattr(self._view, "set_cancel_callback"):
+            self._view.set_cancel_callback(self.cancel)
+        if self._on_recovery is not None:
+            self._view.set_recovery_callback(self.recover)
 
     def _render(self) -> None:
         assert self._view is not None

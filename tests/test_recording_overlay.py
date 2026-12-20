@@ -152,6 +152,26 @@ def test_recording_pill_counts_down_to_the_limit_and_resets_each_session():
     ]
 
 
+def test_stage_label_change_keeps_the_spinner_running():
+    now = [1.0]
+    overlay = RecordingOverlay(
+        FakeMaster(), view_factory=FakeView, clock=lambda: now[0]
+    )
+
+    overlay.request(PROCESSING, 1, overlay_module.PROCESSING_TRANSCRIBING)
+    now[0] = 3.0
+    overlay.request(PROCESSING, 1, overlay_module.PROCESSING_CLEANING_UP)
+    now[0] = 4.0
+    overlay.request(PROCESSING, 2, overlay_module.PROCESSING_TRANSCRIBING)
+
+    # Elapsed drives the spinner angle; only a new session restarts it.
+    assert [elapsed for _state, _message, elapsed in overlay._view.shown] == [
+        0.0,
+        2.0,
+        0.0,
+    ]
+
+
 def test_recording_timer_survives_an_unreadable_limit():
     def broken_limit():
         raise RuntimeError("config broke")
