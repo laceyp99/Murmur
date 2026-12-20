@@ -172,6 +172,93 @@ def _press(dispatch, *keys: str) -> None:
         dispatch(key, keyboard.KEY_UP)
 
 
+@pytest.fixture
+def shortcut_window(hotkey_events, monkeypatch):
+    from src import settings_gui
+
+    manager, _, _, _ = hotkey_events
+    monkeypatch.setattr(settings_gui, "_foreground_window", lambda: 42)
+    window = settings_gui.SettingsWindow.__new__(settings_gui.SettingsWindow)
+    window._closed = False
+    window._hotkeys = manager, Mock()
+    window.root = Mock()
+    window.root.wm_frame.return_value = "0x2a"
+    window._change_button = Mock()
+    window._shortcut_label = Mock()
+    window._shortcut_hint = Mock()
+    window.hotkey_var = Mock()
+    window.hotkey_var.get.return_value = manager.active_hotkey
+    return window
+
+
+@pytest.mark.parametrize("keys", [("ctrl", "shift", "space"), ("ctrl", "a")])
+def test_capture_does_not_toggle_or_replace_active_binding(
+    shortcut_window, hotkey_events, keys
+):
+    manager, states, dispatch, _ = hotkey_events
+    window = shortcut_window
+    window._toggle_capture()
+    _press(dispatch, *keys)
+    window.root.after.call_args.args[1]()
+    window.hotkey_var.set.assert_called_once_with("+".join(keys))
+    assert manager.active_hotkey == "ctrl+shift+space"
+    assert states == []
+    _press(dispatch, "ctrl", "shift", "space")
+    assert states == [HotkeyState.RECORDING]
+
+
+@pytest.mark.parametrize("exit_action", ["cancel", "click", "blur", "close"])
+def test_abandon_capture_drops_queued_shortcut_and_restores_dictation(
+    shortcut_window, hotkey_events, exit_action
+):
+    _, states, dispatch, _ = hotkey_events
+    window = shortcut_window
+    window._toggle_capture()
+    poll = window.root.after.call_args.args[1]
+    _press(dispatch, "ctrl", "a")
+    if exit_action == "cancel":
+        window._toggle_capture()
+    elif exit_action == "click":
+        window._cancel_on_click(SimpleNamespace(widget="save"))
+    elif exit_action == "blur":
+        window._cancel_on_blur(SimpleNamespace(widget=window.root))
+    else:
+        window._close()
+    poll()
+    window.hotkey_var.set.assert_not_called()
+    _press(dispatch, "ctrl", "shift", "space")
+    assert states == [HotkeyState.RECORDING]
+
+
+def test_capture_cannot_intercept_stop_when_recording_starts_before_click(
+    shortcut_window, hotkey_events
+):
+    _, states, dispatch, _ = hotkey_events
+    _press(dispatch, "ctrl", "shift", "space")
+    shortcut_window._toggle_capture()
+    _press(dispatch, "ctrl", "shift", "space")
+    assert states == [HotkeyState.RECORDING, HotkeyState.PROCESSING]
+    shortcut_window._poll_shortcut_state()
+    shortcut_window._change_button.configure.assert_called_with(state="disabled")
+    hotkey_events[0].set_idle()
+    shortcut_window._poll_shortcut_state()
+    shortcut_window._change_button.configure.assert_called_with(state="normal")
+
+
+def test_shortcut_capture_passes_input_through_after_foreground_switch(
+    shortcut_window, hotkey_events, monkeypatch
+):
+    from src import settings_gui
+
+    _, _, dispatch, _ = hotkey_events
+    shortcut_window._toggle_capture()
+    monkeypatch.setattr(settings_gui, "_foreground_window", lambda: 99)
+    monkeypatch.setattr(settings_gui.sys, "platform", "win32")
+    assert dispatch("a", keyboard.KEY_DOWN)
+    assert dispatch("a", keyboard.KEY_UP)
+    shortcut_window._end_capture()
+
+
 def test_failed_startup_uses_default_until_saved_preference_works(
     hotkey_events, monkeypatch
 ):

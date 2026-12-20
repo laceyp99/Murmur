@@ -7,6 +7,12 @@ Release versions are declared in `pyproject.toml`.
 
 ## [Unreleased]
 
+## [0.2.15] - 2026-12-19
+
+### Added
+
+- Choose **Change** next to **Hotkey** in Settings and press your preferred shortcut. Murmur warns about common shortcuts such as Ctrl+C and applies your choice when you save.
+
 ## [0.2.14] - 2026-12-18
 
 ### Fixed

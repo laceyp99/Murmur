@@ -17,6 +17,7 @@ from tkinter import filedialog, messagebox
 from typing import TYPE_CHECKING, Any, Literal, TypedDict
 
 import customtkinter as ctk
+import keyboard
 from PIL import Image
 
 from . import diagnostics, updater
@@ -24,7 +25,7 @@ from .assets import get_app_icon_path, get_logo_path
 from .autostart import is_autostart_enabled, set_autostart
 from .build_info import get_build_info
 from .config import ConfigError, get_config, get_training_data_dir
-from .hotkey import is_hotkey_valid
+from .hotkey import HotkeyState, is_hotkey_valid
 from .input_devices import (
     input_backend,
     input_status,
@@ -42,6 +43,7 @@ from .settings_schema import (
     parse_numeric_text,
     settings_for_tab,
 )
+from .shortcut import ShortcutCapture, display_shortcut, shortcut_warning
 from .statistics_view import (
     MUTED_TEXT,
     build_statistics_view,
@@ -399,6 +401,30 @@ def _foreground_window() -> int | None:
         return None
 
 
+def _listen_for_shortcut(
+    window: int, events: queue.SimpleQueue[keyboard.KeyboardEvent]
+) -> Callable[[], None]:
+    held: set[int] = set()
+
+    def intercept(event: keyboard.KeyboardEvent) -> bool:
+        # Runs before the dictation hook. Never call Tk on the listener thread
+        # or swallow input for another window while FocusOut is pending.
+        if event.scan_code is None or (
+            sys.platform == "win32" and _foreground_window() != window
+        ):
+            return True
+        if event.event_type == keyboard.KEY_DOWN:
+            held.add(event.scan_code)
+        elif event.scan_code not in held:
+            return True
+        else:
+            held.remove(event.scan_code)
+        events.put(event)
+        return False
+
+    return keyboard.hook(intercept, suppress=True)
+
+
 def _return_foreground(previous: int | None, root: tk.Tk) -> None:
     """Give focus back if creating the hidden root activated it.
 
@@ -710,6 +736,7 @@ class SettingsWindow:
     """A tabbed customtkinter window for editing murmur configuration."""
 
     _hotkeys: tuple[HotkeyManager, Callable[[], None]] | None = None
+    _remove_capture: Callable[[], None] | None = None
 
     def __init__(
         self,
@@ -887,7 +914,7 @@ class SettingsWindow:
 
         general = tab_contents["General"]
         self._add_microphone_row(general, 0)
-        self._add_text_row(general, 1, "Hotkey", self.hotkey_var, stacked=True)
+        self._add_hotkey_row(general, 1)
         self._add_switch(general, 2, "Start with Windows", self.autostart_var)
         self._add_switch(
             general,
@@ -1206,6 +1233,128 @@ class SettingsWindow:
             command=lambda: self._reset_tab_to_defaults(tab_name),
         ).grid(row=99, column=0, sticky="w", padx=16, pady=(16, 10))
 
+    def _add_hotkey_row(self, parent: ctk.CTkScrollableFrame, row: int) -> None:
+        frame = ctk.CTkFrame(parent, fg_color="transparent")
+        frame.grid(row=row, column=0, sticky="ew", padx=16, pady=10)
+        frame.grid_columnconfigure(1, weight=1)
+        ctk.CTkLabel(frame, text="Hotkey").grid(row=0, column=0, sticky="w")
+        self._shortcut_label = ctk.CTkLabel(
+            frame, anchor="w", font=ctk.CTkFont(weight="bold"), wraplength=360
+        )
+        self._shortcut_label.grid(row=0, column=1, sticky="w", padx=16)
+        self._change_button = ctk.CTkButton(
+            frame, text="Change", width=92, command=self._toggle_capture
+        )
+        self._change_button.grid(row=0, column=2)
+        self._shortcut_hint = ctk.CTkLabel(
+            frame, anchor="w", justify="left", wraplength=510
+        )
+        self._shortcut_hint.grid(row=1, column=0, columnspan=3, sticky="ew")
+        self.hotkey_var.trace_add("write", self._show_shortcut)
+        self.root.bind("<ButtonPress>", self._cancel_on_click, add="+")
+        self.root.bind("<FocusOut>", self._cancel_on_blur, add="+")
+        self.root.bind("<Destroy>", self._cancel_on_blur, add="+")
+        self._show_shortcut()
+        self._poll_shortcut_state()
+
+    def _poll_shortcut_state(self) -> None:
+        if self._closed:
+            return
+        busy = self._shortcut_busy()
+        if busy:
+            self._end_capture()
+        state = "disabled" if busy else "normal"
+        if self._change_button.cget("state") != state:
+            self._change_button.configure(state=state)
+        self.root.after(250, self._poll_shortcut_state)
+
+    def _shortcut_busy(self) -> bool:
+        return (
+            self._hotkeys is not None
+            and self._hotkeys[0].get_state() != HotkeyState.IDLE
+        )
+
+    def _show_shortcut(self, *_args: str) -> None:
+        value = self.hotkey_var.get()
+        self._shortcut_label.configure(text=display_shortcut(value))
+        warning = shortcut_warning(value)
+        self._shortcut_hint.configure(
+            text=warning
+            or "Press once to start dictation and again to stop. Applies immediately when saved.",
+            text_color=_NOTICE_ACCENT if warning else ("gray35", "gray70"),
+        )
+
+    def _cancel_on_click(self, event: tk.Event) -> None:
+        # CTk buttons receive clicks on their inner canvas or text label.
+        if (
+            not str(event.widget).startswith(f"{self._change_button}.")
+            and event.widget is not self._change_button
+        ):
+            self._end_capture()
+
+    def _cancel_on_blur(self, event: tk.Event) -> None:
+        if event.widget is self.root:
+            self._end_capture()
+
+    def _end_capture(self) -> None:
+        if self._remove_capture is None:
+            return
+        self._remove_capture()
+        self._remove_capture = None
+        if not self._closed and self._change_button.winfo_exists():
+            self._change_button.configure(text="Change")
+            self._show_shortcut()
+
+    def _toggle_capture(self) -> None:
+        if self._remove_capture:
+            self._end_capture()
+            return
+        if self._shortcut_busy():
+            return
+
+        capture = ShortcutCapture()
+        events: queue.SimpleQueue[keyboard.KeyboardEvent] = queue.SimpleQueue()
+        try:
+            remove = _listen_for_shortcut(int(self.root.wm_frame(), 16), events)
+        except Exception as exc:
+            diagnostics.debug("Shortcut capture unavailable.", exception=exc)
+            self._shortcut_hint.configure(
+                text="Could not listen for a shortcut. Try again."
+            )
+            return
+        self._remove_capture = remove
+        # A dictation may have started just before the hook was installed.
+        if self._shortcut_busy():
+            self._end_capture()
+            return
+        self._change_button.configure(text="Cancel")
+
+        def poll() -> None:
+            if self._remove_capture is not remove:
+                return
+            changed = False
+            while not events.empty():
+                capture.feed(events.get_nowait())
+                changed = True
+                if capture.cancelled or capture.shortcut:
+                    self._end_capture()
+                    if capture.shortcut:
+                        self.hotkey_var.set(capture.shortcut)
+                    return
+            if changed:
+                show_preview()
+            self.root.after(20, poll)
+
+        def show_preview() -> None:
+            self._shortcut_label.configure(text=capture.preview)
+            self._shortcut_hint.configure(
+                text=capture.error or "Press Esc to cancel.",
+                text_color=_NOTICE_ACCENT if capture.error else ("gray35", "gray70"),
+            )
+
+        show_preview()
+        poll()
+
     def _add_text_row(
         self,
         parent: ctk.CTkScrollableFrame,
@@ -1213,19 +1362,16 @@ class SettingsWindow:
         label: str,
         variable: tk.StringVar,
         help_text: str = "",
-        *,
-        stacked: bool = False,
     ) -> None:
         frame = ctk.CTkFrame(parent, fg_color="transparent")
         frame.grid(row=row, column=0, sticky="ew", padx=16, pady=10)
-        frame.grid_columnconfigure(0 if stacked else 1, weight=1)
+        frame.grid_columnconfigure(1, weight=1)
         ctk.CTkLabel(frame, text=label, anchor="w").grid(row=0, column=0, sticky="w")
         ctk.CTkEntry(frame, textvariable=variable).grid(
-            row=1 if stacked else 0,
-            column=0 if stacked else 1,
+            row=0,
+            column=1,
             sticky="ew",
-            padx=0 if stacked else (16, 0),
-            pady=(4, 0) if stacked else 0,
+            padx=(16, 0),
         )
         if help_text:
             ctk.CTkLabel(
@@ -2205,6 +2351,7 @@ class SettingsWindow:
             return
 
         self._closed = True
+        self._end_capture()
         statistics_token = getattr(self, "_statistics_token", None)
         if statistics_token is not None:
             statistics_token.set()
