@@ -102,18 +102,13 @@ takes effect at the next hotkey press.
 
 ## Dictation shortcut
 
-In **General → Hotkey**, select **Change** and press a modifier such as Ctrl
-or Alt together with another key, or use F1 through F24 on its own. Release
-the keys to preview the selection. Press Escape, select **Cancel**, click
-elsewhere or click another window to abandon capture. While listening,
-Murmur treats combinations such as Alt+Tab as shortcut choices.
-**Change** is disabled while recording or processing.
+While idle, select **General → Hotkey → Change**. Press a modifier such as Ctrl
+or Alt with another key, or F1–F24 alone. Release to preview. **Save** applies
+the shortcut immediately. Closing without saving keeps the old shortcut.
 
-The previous shortcut remains active outside capture until you select **Save**.
-The new shortcut works immediately without restarting. Closing Settings without
-saving discards the change. Shortcuts such as Ctrl+C, Alt+F4 and Win+D show a warning
-because dictation can prevent other apps from receiving them. Murmur cannot
-detect every conflict.
+Press Esc, select **Cancel** or click elsewhere to stop capture. Alt+Tab
+counts as a shortcut. Murmur warns about common conflicts such as Ctrl+C
+but can’t detect them all.
 
 ## Shortcut recovery
 

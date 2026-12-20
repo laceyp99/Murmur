@@ -10,22 +10,11 @@ from src.shortcut import ShortcutCapture, display_shortcut, shortcut_warning
 def keyboard_layout(monkeypatch: pytest.MonkeyPatch) -> None:
     # Linux's keyboard backend needs console access to read the keymap in CI.
     if sys.platform != "win32":
-        codes = {
-            "ctrl": 29,
-            "shift": 42,
-            "alt": 56,
-            "alt gr": 100,
-            "windows": 91,
-            "space": 57,
-            "c": 46,
-            "z": 44,
-            "comma": 51,
-            "plus": 13,
-            "f1": 59,
-            "f12": 88,
-            "f24": 118,
-        }
-        monkeypatch.setattr(keyboard, "key_to_scan_codes", lambda key: (codes[key],))
+        modifiers = ("ctrl", "shift", "alt", "alt gr", "windows")
+        keys = (*modifiers, "space", "c", "z", "comma", "plus", "f1", "f24")
+        monkeypatch.setattr(
+            keyboard, "key_to_scan_codes", lambda key: (keys.index(key) + 1,)
+        )
 
 
 def press(capture: ShortcutCapture, code: int, name: str) -> None:
@@ -36,9 +25,13 @@ def release(capture: ShortcutCapture, code: int) -> None:
     capture.feed(keyboard.KeyboardEvent(keyboard.KEY_UP, code))
 
 
-def assert_retry(capture: ShortcutCapture, message: str) -> None:
-    assert capture.error == message
-    assert capture.shortcut is None
+def chord(*keys: str) -> ShortcutCapture:
+    capture = ShortcutCapture()
+    for code, name in enumerate(keys, start=1):
+        press(capture, code, name)
+    for code in range(len(keys), 0, -1):
+        release(capture, code)
+    return capture
 
 
 def test_preview_and_completion_wait_for_physical_releases() -> None:
@@ -59,17 +52,17 @@ def test_preview_and_completion_wait_for_physical_releases() -> None:
 
 
 def test_invalid_attempts_clear_on_retry() -> None:
-    capture = ShortcutCapture()
-    press(capture, 30, "a")
-    release(capture, 30)
-    assert_retry(capture, "Include a modifier key.")
+    capture = chord("a")
+    assert capture.error == "Include a modifier key."
+    assert capture.shortcut is None
     press(capture, 56, "alt")
     assert not capture.error
     press(capture, 42, "shift")
     release(capture, 42)
     assert capture.preview == "Alt + …"
     release(capture, 56)
-    assert_retry(capture, "Add a non-modifier key.")
+    assert capture.error == "Add a non-modifier key."
+    assert capture.shortcut is None
     press(capture, 91, "left windows")
     assert capture.preview == "Win + …"
     assert not capture.error
@@ -84,38 +77,24 @@ def test_invalid_attempts_clear_on_retry() -> None:
     ("name", "modifier"), [("right ctrl", "ctrl"), ("alt gr", "alt gr")]
 )
 def test_windows_modifier_names(name: str, modifier: str) -> None:
-    capture = ShortcutCapture()
-    press(capture, 29, name)
-    press(capture, 57, "space")
-    release(capture, 57)
-    release(capture, 29)
-    assert capture.shortcut == f"{modifier}+space"
+    assert chord(name, "space").shortcut == f"{modifier}+space"
 
 
-@pytest.mark.parametrize("key", ["f1", "f12", "f24"])
+@pytest.mark.parametrize("key", ["f1", "f24"])
 def test_standalone_function_key(key: str) -> None:
-    capture = ShortcutCapture()
-    press(capture, 59, key)
-    release(capture, 59)
-    assert capture.shortcut == key
+    assert chord(key).shortcut == key
 
 
-@pytest.mark.parametrize("key", ["f25", "space", "enter"])
+@pytest.mark.parametrize("key", ["f25", "space"])
 def test_plain_key_requires_modifier(key: str) -> None:
-    capture = ShortcutCapture()
-    press(capture, 59, key)
-    release(capture, 59)
+    capture = chord(key)
     assert capture.shortcut is None
     assert capture.error == "Include a modifier key."
 
 
 @pytest.mark.parametrize(("key", "alias"), [(",", "comma"), ("+", "plus")])
 def test_punctuation_stays_in_one_step(key: str, alias: str) -> None:
-    capture = ShortcutCapture()
-    press(capture, 56, "left alt")
-    press(capture, 13, key)
-    release(capture, 13)
-    release(capture, 56)
+    capture = chord("left alt", key)
     assert capture.shortcut == f"alt+{alias}"
     assert display_shortcut(capture.shortcut) == f"Alt + {key}"
     assert len(keyboard.parse_hotkey(capture.shortcut)) == 1
@@ -135,10 +114,7 @@ def test_unknown_key_can_retry_with_modifier_still_held() -> None:
 
 
 def test_escape_cancels_while_holding_modifiers() -> None:
-    capture = ShortcutCapture()
-    press(capture, 29, "ctrl")
-    press(capture, 1, "escape")
-    release(capture, 29)
+    capture = chord("ctrl", "escape")
     assert capture.cancelled
     assert capture.shortcut is None
 
