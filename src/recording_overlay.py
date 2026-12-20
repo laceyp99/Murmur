@@ -44,6 +44,9 @@ RECOVERY_FAILED = "Couldn't copy"
 RECOVERY_RETRY_FAILED = "Retry failed"
 RECOVERY_EXPIRES = "Expires soon"
 _RECOVERY_MESSAGES = (RECOVERY_FAILED, RECOVERY_RETRY_FAILED, RECOVERY_EXPIRES)
+PROCESSING_TRANSCRIBING = "Transcribing"
+PROCESSING_CLEANING_UP = "Cleaning up"
+_PROCESSING_MESSAGES = (PROCESSING_TRANSCRIBING, PROCESSING_CLEANING_UP)
 SUCCESS_HIDE_MS = 2000
 ERROR_HIDE_MS = 3000
 NOTICE_HIDE_MS = 5000
@@ -80,7 +83,6 @@ _ERROR_COLOR = "#fbbf24"
 # Logical pixels at 96 DPI; scaled by the display DPI at draw time.
 _PILL_HEIGHT = 36
 _RECORDING_PILL_WIDTH = 170
-_PROCESSING_PILL_WIDTH = 100
 # The divider sits this far from the right edge, leaving room for the X.
 _CANCEL_WIDTH = 38
 _ACTION_WIDTH = 36
@@ -472,8 +474,10 @@ class OverlayWindow:
             self._clear_tooltip()
         self._state = state
         self._message = message
-        # Keep Retry and Discard under the same pixels as the message changes.
-        labels = _RECOVERY_MESSAGES if state == RECOVERY else (message,)
+        # Size for every message the state can show, so buttons stay put as it changes.
+        labels = {RECOVERY: _RECOVERY_MESSAGES, PROCESSING: _PROCESSING_MESSAGES}.get(
+            state, (message,)
+        )
         text_width = math.ceil(max(self._font.getlength(label) for label in labels))
         size = overlay_size(state, text_width, self._scale)
         image = render_pill(
@@ -536,9 +540,10 @@ def overlay_size(state: str, text_width: int, scale: float) -> tuple[int, int]:
     height = round(_PILL_HEIGHT * scale)
     if state == RECORDING:
         return round(_RECORDING_PILL_WIDTH * scale), height
-    if state == PROCESSING:
-        return round(_PROCESSING_PILL_WIDTH * scale), height
-    right = _TEXT_ICON_GAP + 2 * _ACTION_WIDTH if state == RECOVERY else _TEXT_PADDING
+    right = {
+        RECOVERY: _TEXT_ICON_GAP + 2 * _ACTION_WIDTH,
+        PROCESSING: _TEXT_PADDING + _CANCEL_WIDTH,
+    }.get(state, _TEXT_PADDING)
     chrome = (_TEXT_PADDING + _TEXT_ICON_SIZE + _TEXT_ICON_GAP + right) * scale
     return round(chrome + text_width), height
 
@@ -718,7 +723,7 @@ def render_pill(
     if state == RECORDING:
         _draw_history(draw, 67 * unit, center_y, levels, unit)
     elif state == PROCESSING:
-        _draw_spinner(draw, 32 * unit, center_y, elapsed, unit)
+        _draw_spinner(draw, icon_left + 8 * unit, center_y, elapsed, unit)
     elif state == SUCCESS:
         _draw_checkmark(draw, icon_left, center_y, unit)
     elif state in {ERROR, NOTICE, RECOVERY}:

@@ -1,4 +1,5 @@
 import ctypes
+import math
 import sys
 
 import numpy as np
@@ -389,11 +390,12 @@ def test_close_cancels_timers_and_destroys_window():
 
 def test_overlay_size_fits_each_state_and_scale():
     recording = overlay_module.overlay_size(RECORDING, 0, 1.0)
-    processing = overlay_module.overlay_size(PROCESSING, 0, 1.0)
+    processing = overlay_module.overlay_size(PROCESSING, 80, 1.0)
     success = overlay_module.overlay_size(SUCCESS, 120, 1.0)
 
     assert recording == (170, 36)
-    assert processing == (100, 36)
+    # Spinner and label on the left, then the cancel button.
+    assert processing == (2 * 14 + 16 + 8 + 38 + 80, 36)
     assert success == (2 * 14 + 16 + 8 + 120, 36)
     assert overlay_module.overlay_size(RECORDING, 0, 1.5) == (255, 54)
 
@@ -555,9 +557,21 @@ def test_state_change_clears_hover_but_redraw_keeps_it(monkeypatch):
 
     view.show(RECORDING, "", 0.1)
     assert view._hover
-    view.show(PROCESSING, "", 0.0)
+    view.show(PROCESSING, overlay_module.PROCESSING_TRANSCRIBING, 0.0)
     assert not view._hover
-    assert view._geometry[2:] == (100, 36)
+    sized_for_both_stages = view._geometry[2:]
+    view.show(PROCESSING, overlay_module.PROCESSING_CLEANING_UP, 0.0)
+    assert view._geometry[2:] == sized_for_both_stages
+    label_width = max(
+        view._font.getlength(label)
+        for label in (
+            overlay_module.PROCESSING_TRANSCRIBING,
+            overlay_module.PROCESSING_CLEANING_UP,
+        )
+    )
+    assert sized_for_both_stages == overlay_module.overlay_size(
+        PROCESSING, math.ceil(label_width), 1
+    )
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="uses the Windows drawing call")
@@ -592,7 +606,7 @@ def test_pill_draws_and_resizes_a_real_windows_window(monkeypatch):
     try:
         for state, expected in (
             (RECORDING, (875, 988, 1045, 1024)),
-            (PROCESSING, (910, 988, 1010, 1024)),
+            (PROCESSING, (878, 988, 1042, 1024)),
         ):
             view.show(state, "", 0.0, [0.5] * HISTORY_BARS)
             rect = wintypes.RECT()

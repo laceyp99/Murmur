@@ -32,6 +32,8 @@ from .recording_overlay import (
     HIDDEN,
     NOTICE,
     PROCESSING,
+    PROCESSING_CLEANING_UP,
+    PROCESSING_TRANSCRIBING,
     RECORDING,
     RECOVERY,
     RECOVERY_EXPIRES,
@@ -181,6 +183,9 @@ class MurmurApp:
         set_overlay_cancel_callback(self._on_recording_cancel)
         set_overlay_recovery_callback(self._on_recovery)
         set_overlay_audio_source(lambda count: self.recorder.recent_blocks(count))
+        self.transcriber.set_cleanup_start_callback(
+            lambda: self._show_overlay(PROCESSING, PROCESSING_CLEANING_UP)
+        )
         # The overlay shares the failed UI thread, so the tray reports this.
         set_settings_failure_callback(
             lambda: self.tray.set_status("Settings unavailable")
@@ -747,7 +752,7 @@ class MurmurApp:
                     audio_data.duration,
                 )
             if audio_data is not None and not self._cancel_event.is_set():
-                self._show_overlay(PROCESSING)
+                self._show_overlay(PROCESSING, PROCESSING_TRANSCRIBING)
             # Resume media if it was playing before recording, without
             # holding up transcription.
             self._start_media_resume()

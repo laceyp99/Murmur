@@ -271,7 +271,8 @@ can [retry or change the shortcut](settings-and-privacy.md#shortcut-recovery).
 2. Press `Ctrl+Shift+Space` (or the configured hotkey) to start a recording.
 3. Wait for the pill's row of dots above the taskbar, then speak normally. The
    dots become bars that follow your voice.
-4. Press the hotkey again to stop. The pill switches to a loading spinner.
+4. Press the hotkey again to stop. The pill switches to a loading spinner with
+   `Transcribing`, then `Cleaning up` while optional Ollama cleanup runs.
    The configured maximum duration also stops recording automatically.
 5. Wait for `Copied to clipboard`. If the pill says `Couldn't copy`, click the
    clockwise arrow to [retry the copy](troubleshooting.md#clipboard-copy-failed).

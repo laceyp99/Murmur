@@ -5,7 +5,7 @@ Handles Whisper model loading and speech-to-text transcription.
 
 import re
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from threading import Event, Lock
 from typing import Protocol
@@ -121,6 +121,11 @@ class Transcriber:
         self._llm_post_processor = llm_post_processor
         # Startup warmup and finalization can both build the processor.
         self._llm_post_processor_lock = Lock()
+        self._on_cleanup_start: Callable[[], None] | None = None
+
+    def set_cleanup_start_callback(self, callback: Callable[[], None] | None) -> None:
+        """Register a callback fired just before an Ollama cleanup request."""
+        self._on_cleanup_start = callback
 
     def _get_device(self) -> str:
         """Determine the best device to use for inference."""
@@ -210,6 +215,7 @@ class Transcriber:
 
         # The cached client's model, which can differ from config until restart.
         cleanup_model = getattr(getattr(processor, "client", None), "model_name", None)
+        self._notify_cleanup_start()
         started = time.perf_counter()
         try:
             result = processor.process(cleaned_text)
@@ -234,6 +240,15 @@ class Transcriber:
             return FinalTranscript(cleaned_text, cleaned_text, "failed", cleanup_model)
         check_cancelled(cancel_event)
         return FinalTranscript(result.text, cleaned_text, result.status, cleanup_model)
+
+    def _notify_cleanup_start(self) -> None:
+        """Report the cleanup stage; a failing listener must not block cleanup."""
+        if self._on_cleanup_start is None:
+            return
+        try:
+            self._on_cleanup_start()
+        except Exception as exc:
+            diagnostics.warning("Cleanup start callback failed.", exception=exc)
 
     def finalize_segment_texts(
         self, segment_texts: Sequence[str], *, cancel_event: Event | None = None

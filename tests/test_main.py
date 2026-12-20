@@ -61,6 +61,10 @@ class FakeTranscriber:
         self.finalize_segment_calls = []
         self.load_model_calls = 0
         self.warm_llm_post_processor_calls = 0
+        self.cleanup_start_callback = None
+
+    def set_cleanup_start_callback(self, callback):
+        self.cleanup_start_callback = callback
 
     def transcribe_segments(self, segments, debug=False, *, cancel_event=None):
         self.segment_calls.append({"segments": list(segments), "debug": debug})
@@ -440,7 +444,7 @@ def test_init_preloads_whisper_and_reconciles_autostart(
     monkeypatch.setattr(main_module, "get_media_controller", lambda: SimpleNamespace())
 
     try:
-        main_module.MurmurApp(preload_model=True)
+        app = main_module.MurmurApp(preload_model=True)
     finally:
         main_module.diagnostics.configure(enabled=False, debug=False)
 
@@ -454,6 +458,10 @@ def test_init_preloads_whisper_and_reconciles_autostart(
 
     assert fake_transcriber.load_model_calls == 1
     assert fake_transcriber.warm_llm_post_processor_calls == 0
+    shown = []
+    app._show_overlay = lambda state, message="": shown.append((state, message))
+    fake_transcriber.cleanup_start_callback()
+    assert shown == [(main_module.PROCESSING, main_module.PROCESSING_CLEANING_UP)]
     assert identity_calls == [True]
     assert autostart_calls == [enabled]
     assert (
@@ -1823,7 +1831,7 @@ def test_stop_shows_processing_then_copied(monkeypatch, overlay_calls):
 
     stop_current(app)
 
-    assert overlay_calls == [("processing", 7, ""), ("success", 7, "")]
+    assert overlay_calls == [("processing", 7, "Transcribing"), ("success", 7, "")]
 
 
 @pytest.mark.parametrize("live", [False, True])
@@ -1854,7 +1862,7 @@ def test_overflow_copy_shows_audio_lost_success_without_changing_text(
     assert app.logger.entries[0][0] is audio
     assert app.logger.entries[0][1] == expected
     assert overlay_calls == [
-        ("processing", 7, ""),
+        ("processing", 7, "Transcribing"),
         ("success", 7, "Copied; some audio lost"),
     ]
     stdout = capsys.readouterr().out
@@ -1895,7 +1903,9 @@ def test_stop_failures_show_fixed_error_without_transcript(
 
     state = "recovery" if setup == "clipboard_error" else "error"
     assert overlay_calls[-1] == (state, 7, message)
-    expected_processing = [] if setup == "no_audio" else [("processing", 7, "")]
+    expected_processing = (
+        [] if setup == "no_audio" else [("processing", 7, "Transcribing")]
+    )
     assert overlay_calls[:-1] == expected_processing
     assert "Fallback text" not in repr(overlay_calls)
     assert app.hotkey_manager.idle_calls == 1
@@ -2262,7 +2272,10 @@ def test_exit_cancels_normal_stop_while_final_transcription_is_blocked(
         assert app._shutdown_event.wait(2)
         assert closed.wait(2)
         assert stop_thread.is_alive()
-        assert overlay_calls == [(main_module.PROCESSING, 7, ""), "close"]
+        assert overlay_calls == [
+            (main_module.PROCESSING, 7, main_module.PROCESSING_TRANSCRIBING),
+            "close",
+        ]
         assert app._cancel_event.is_set()
         assert app.recorder.stop_calls == 1
     finally:
@@ -2278,7 +2291,10 @@ def test_exit_cancels_normal_stop_while_final_transcription_is_blocked(
     assert app.logger.entries == []
     assert app.hotkey_manager.idle_calls == 0
     assert app._session.stage is Stage.DONE
-    assert overlay_calls == [(main_module.PROCESSING, 7, ""), "close"]
+    assert overlay_calls == [
+        (main_module.PROCESSING, 7, main_module.PROCESSING_TRANSCRIBING),
+        "close",
+    ]
     # Exit lost the stop claim to the normal stop, so it must not finalize again.
     assert app.recorder.stop_calls == 1
 
@@ -2433,7 +2449,10 @@ def test_exit_after_delivery_claim_finishes_copy_and_log_without_late_ui(
         assert app._shutdown_event.wait(2)
         assert closed.wait(2)
         assert stop_thread.is_alive()
-        assert overlay_calls == [(main_module.PROCESSING, 7, ""), "close"]
+        assert overlay_calls == [
+            (main_module.PROCESSING, 7, main_module.PROCESSING_TRANSCRIBING),
+            "close",
+        ]
         assert not app._cancel_event.is_set()
     finally:
         release.set()
@@ -2446,7 +2465,10 @@ def test_exit_after_delivery_claim_finishes_copy_and_log_without_late_ui(
     assert errors == []
     assert copied == ["Fallback text."]
     assert len(app.logger.entries) == 1
-    assert overlay_calls == [(main_module.PROCESSING, 7, ""), "close"]
+    assert overlay_calls == [
+        (main_module.PROCESSING, 7, main_module.PROCESSING_TRANSCRIBING),
+        "close",
+    ]
 
 
 def test_stale_cancel_and_limit_do_not_claim_newer_session():
