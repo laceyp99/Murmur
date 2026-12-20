@@ -7,6 +7,12 @@ Release versions are declared in `pyproject.toml`.
 
 ## [Unreleased]
 
+## [0.2.17] - 2026-12-20
+
+### Added
+
+- **Settings > General** has a **Test microphone** button. It shows a live level meter for the selected input, so you can check your voice is reaching Murmur before you save or dictate. Pressing the dictation hotkey ends the test and starts recording.
+
 ## [0.2.16] - 2026-12-20
 
 ### Added
