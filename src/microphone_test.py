@@ -171,6 +171,10 @@ class MicrophoneTest:
 
     def poll(self) -> MeterReading:
         """Return the loudest sample since the last poll, or why the test ended."""
+        with self._lock:
+            if self._stream is None:
+                # Idle Settings polls often; skip the shared PortAudio lock.
+                return MeterReading(running=False)
         with input_backend.lock:
             with self._lock:
                 stream = self._stream
