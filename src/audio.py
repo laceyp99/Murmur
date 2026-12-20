@@ -8,7 +8,7 @@ import contextlib
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Protocol, TypeVar
 
 import numpy as np
 
@@ -32,6 +32,8 @@ if TYPE_CHECKING:
     from sounddevice import CallbackFlags, InputStream
 
 DEFAULT_MAX_RECORDING_DURATION = 300
+
+_T = TypeVar("_T")
 
 
 class _CallbackTime(Protocol):
@@ -84,6 +86,7 @@ class AudioRecorder:
         self._block_callback_failed = False
         self._recording_limit_reached = False
         self._on_capture_error: Callable[[str], None] | None = None
+        self._on_capture_start: Callable[[], None] | None = None
         self._capture_error_reported = False
         self._input_overflowed = False
         self._lifecycle_lock = threading.RLock()
@@ -224,9 +227,35 @@ class AudioRecorder:
         with self._lock:
             self._on_capture_error = callback
 
+    def set_capture_start_callback(self, callback: Callable[[], None] | None) -> None:
+        """Run ``callback`` just before a recording opens the microphone."""
+        self._on_capture_start = callback
+
+    def run_while_idle(self, action: Callable[[], _T]) -> _T | None:
+        """Release the idle microphone and run ``action``, unless recording.
+
+        Holding the lifecycle lock means a recording cannot start until
+        ``action`` returns, so ``action`` may open its own input stream.
+        """
+        with self._lifecycle_lock:
+            if self._closed or self.is_recording():
+                return None
+            self._release_stream()
+            return action()
+
     def start_recording(self) -> None:
         """Start recording audio."""
         with self._lifecycle_lock:
+            callback = self._on_capture_start
+            if callback is not None:
+                try:
+                    callback()
+                except Exception as exc:
+                    # Capture matters more than whatever the hook was stopping.
+                    diagnostics.warning(
+                        "Could not prepare the microphone for recording.",
+                        exception=exc,
+                    )
             self._start_recording()
 
     def _start_recording(self, *, preparing: bool = False) -> None:

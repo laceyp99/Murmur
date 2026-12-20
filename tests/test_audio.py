@@ -909,3 +909,43 @@ def test_recorder_falls_back_to_default_max_recording_duration(invalid_duration)
     )
 
     assert recorder.max_recording_duration == 300
+
+
+def test_capture_start_callback_runs_before_the_microphone_opens(monkeypatch):
+    recorder, backend = make_fake_recorder(monkeypatch)
+    opened_before = []
+    recorder.set_capture_start_callback(
+        lambda: opened_before.append(len(backend.streams))
+    )
+
+    recorder.start_recording()
+
+    assert opened_before == [0]
+    assert recorder.is_recording()
+
+
+def test_failing_capture_start_callback_does_not_block_recording(monkeypatch):
+    recorder, _ = make_fake_recorder(monkeypatch)
+
+    def fail():
+        raise RuntimeError("test stream stuck")
+
+    recorder.set_capture_start_callback(fail)
+
+    recorder.start_recording()
+
+    assert recorder.is_recording()
+
+
+def test_run_while_idle_releases_ready_stream_but_not_a_recording(monkeypatch):
+    recorder, _ = make_ready_recorder(monkeypatch)
+    assert recorder.prepare()
+    ready = recorder._stream
+
+    assert recorder.run_while_idle(lambda: "ran") == "ran"
+    assert ready.closed
+    assert recorder._stream is None
+
+    recorder.start_recording()
+    assert recorder.run_while_idle(lambda: "ran") is None
+    assert recorder._stream is not None
