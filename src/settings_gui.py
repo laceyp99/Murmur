@@ -9,6 +9,7 @@ import os
 import queue
 import sys
 import threading
+import time
 import tkinter as tk
 import weakref
 from ctypes import wintypes
@@ -34,6 +35,14 @@ from .input_devices import (
 )
 from .llm_postprocess import check_ollama_connection
 from .logger import get_logger
+from .microphone_test import (
+    METER_SEGMENTS,
+    TARGET_FLOOR_DBFS,
+    MeterBallistics,
+    lit_segments,
+    meter_fraction,
+    segment_zone,
+)
 from .recording_overlay import RecordingOverlay
 from .settings_schema import (
     SETTINGS_BY_KEY,
@@ -63,7 +72,9 @@ if TYPE_CHECKING:
     import numpy as np
 
     from .hotkey import HotkeyManager
+    from .input_devices import InputSelection
     from .llm_postprocess import OllamaConnectionCheck
+    from .microphone_test import MicrophoneTest, Zone
     from .settings_schema import SettingMetadata
 
 _UPDATE_BUTTON_TEXT = "↻ Check for updates"
@@ -299,6 +310,19 @@ _NOTICE_BORDER = ("#B7791F", "#A87928")
 _NOTICE_ACCENT = ("#704400", "#FFD27F")
 _NOTICE_TEXT = ("#5D431B", "#F1D8AA")
 _NOTICE_HOVER = ("#F0DCA9", "#57421E")
+# Microphone test meter colors as (light, dark) pairs.
+_METER_LIT: dict[Zone, tuple[str, str]] = {
+    "green": ("#2E9E4F", "#3FBF66"),
+    "yellow": ("#C99A06", "#E8B923"),
+    "red": ("#C62828", "#EF5350"),
+}
+_METER_UNLIT = ("gray74", "gray30")
+_METER_DISABLED = ("gray80", "gray23")
+_METER_TICK = ("gray30", "gray75")
+_METER_BACKGROUND = ("gray86", "gray17")  # the General tab's fill
+_METER_HEIGHT = 14
+_METER_POLL_MS = 50
+_MICROPHONE_TEST_TEXT = "Test microphone"
 
 _overlay_cancel_callback: Callable[[int | None], None] | None = None
 _overlay_recovery_callback: Callable[[int, bool], None] | None = None
@@ -306,12 +330,19 @@ _overlay_audio_source: Callable[[int], list[np.ndarray]] | None = None
 _overlay_recording_limit: float | None = None
 _settings_failure_callback: Callable[[], None] | None = None
 _hotkeys: tuple[HotkeyManager, Callable[[], None]] | None = None
+_microphone_test: MicrophoneTest | None = None
 
 
 def set_hotkey_manager(manager: HotkeyManager, on_change: Callable[[], None]) -> None:
     """Connect Settings to the live shortcut and tray."""
     global _hotkeys
     _hotkeys = manager, on_change
+
+
+def set_microphone_test(test: MicrophoneTest | None) -> None:
+    """Connect Settings to the app's microphone test."""
+    global _microphone_test
+    _microphone_test = test
 
 
 def set_overlay_cancel_callback(callback: Callable[[int | None], None] | None) -> None:
@@ -470,6 +501,17 @@ def _process_ui_request(
 def _configure_customtkinter() -> None:
     ctk.set_appearance_mode("system")
     ctk.set_default_color_theme("blue")
+
+
+def _microphone_test_text(
+    selection: InputSelection, preference: dict[str, str] | None
+) -> str:
+    """Name the device being metered, and the one it replaced on fallback."""
+    text = f"Testing: {selection.device.label}"
+    if selection.reason in ("preferred", "system_default"):
+        return text
+    wanted = preference["name"] if preference else "the selected microphone"
+    return f"{text}, fallback. Couldn't use {wanted}."
 
 
 class _WindowIcon(TypedDict):
@@ -1438,7 +1480,7 @@ class SettingsWindow:
             controls,
             variable=self.microphone_var,
             values=["System default"],
-            command=lambda _value: self._update_microphone_status(),
+            command=lambda _value: self._on_microphone_selected(),
         )
         self.microphone_menu.grid(row=0, column=0, sticky="ew")
         ctk.CTkButton(
@@ -1447,6 +1489,9 @@ class SettingsWindow:
             width=90,
             command=lambda: self._refresh_microphones(refresh_backend=True),
         ).grid(row=0, column=1, padx=(8, 0))
+        self._microphone_test_running = False
+        if _microphone_test is not None:
+            self._add_microphone_test(frame, controls, _microphone_test)
         self.microphone_status = ctk.CTkLabel(
             frame,
             text="",
@@ -1458,6 +1503,115 @@ class SettingsWindow:
         self.microphone_status.grid(row=2, column=0, sticky="ew", pady=(5, 0))
         self._refresh_microphones(self.config.microphone, clear_error=False)
         self.root.after(1000, self._poll_microphone_status)
+
+    def _add_microphone_test(
+        self, frame: ctk.CTkFrame, controls: ctk.CTkFrame, test: MicrophoneTest
+    ) -> None:
+        self._microphone_test = test
+        self._meter_ballistics = MeterBallistics()
+        self.microphone_test_button = ctk.CTkButton(
+            controls,
+            text=_MICROPHONE_TEST_TEXT,
+            width=130,
+            command=self._toggle_microphone_test,
+        )
+        self.microphone_test_button.grid(row=0, column=2, padx=(8, 0))
+        self.microphone_meter = ctk.CTkCanvas(
+            frame, height=_METER_HEIGHT, highlightthickness=0, borderwidth=0
+        )
+        self.microphone_meter.grid(row=3, column=0, sticky="ew", pady=(8, 0))
+        self._meter_segments = [
+            self.microphone_meter.create_rectangle(0, 0, 0, 0, width=0)
+            for _ in range(METER_SEGMENTS)
+        ]
+        self._meter_tick = self.microphone_meter.create_line(0, 0, 0, 0, width=2)
+        self.microphone_test_status = ctk.CTkLabel(
+            frame,
+            text="",
+            anchor="w",
+            justify="left",
+            wraplength=580,
+            text_color=("gray35", "gray70"),
+        )
+        self.microphone_test_status.grid(row=4, column=0, sticky="ew", pady=(4, 0))
+        self.root.after(_METER_POLL_MS, self._poll_microphone_test)
+
+    def _on_microphone_selected(self) -> None:
+        self._update_microphone_status()
+        if self._microphone_test_running:
+            self._start_microphone_test()
+
+    def _toggle_microphone_test(self) -> None:
+        if self._microphone_test_running:
+            self._microphone_test.stop()
+            self._show_microphone_test_stopped("")
+        else:
+            self._start_microphone_test()
+
+    def _start_microphone_test(self) -> None:
+        preference = self._selected_microphone()
+        try:
+            selection = self._microphone_test.start(preference)
+        except Exception as exc:
+            diagnostics.warning("Microphone test could not open.", exception=exc)
+            self._show_microphone_test_stopped(
+                "No microphone could be opened. Check that it is plugged in and "
+                "allowed under Windows microphone privacy settings, then Refresh."
+            )
+            return
+        if selection is None:
+            # Dictation started first; the poll greys the panel.
+            self._show_microphone_test_stopped("")
+            return
+        self._microphone_test_running = True
+        self.microphone_test_button.configure(text="Stop test")
+        self.microphone_test_status.configure(
+            text=_microphone_test_text(selection, preference)
+        )
+
+    def _show_microphone_test_stopped(self, message: str) -> None:
+        self._microphone_test_running = False
+        self.microphone_test_button.configure(text=_MICROPHONE_TEST_TEXT)
+        self.microphone_test_status.configure(text=message)
+
+    def _poll_microphone_test(self) -> None:
+        if self._closed:
+            return
+        reading = self._microphone_test.poll()
+        if self._microphone_test_running and not reading.running:
+            self._show_microphone_test_stopped(
+                "Microphone disconnected." if reading.disconnected else ""
+            )
+        capturing = self._microphone_test.capture_active()
+        self.microphone_test_button.configure(
+            state="disabled" if capturing else "normal"
+        )
+        level = self._meter_ballistics.update(reading.peak_dbfs, time.monotonic())
+        self._draw_microphone_meter(level, disabled=capturing)
+        self.root.after(_METER_POLL_MS, self._poll_microphone_test)
+
+    def _draw_microphone_meter(self, level: float, *, disabled: bool) -> None:
+        canvas = self.microphone_meter
+        side = 1 if ctk.get_appearance_mode() == "Dark" else 0
+        canvas.configure(background=_METER_BACKGROUND[side])
+        width = max(canvas.winfo_width(), METER_SEGMENTS * 3)
+        gap = 2
+        segment = (width - gap * (METER_SEGMENTS - 1)) / METER_SEGMENTS
+        lit = 0 if disabled else lit_segments(level)
+        for index, item in enumerate(self._meter_segments):
+            left = index * (segment + gap)
+            canvas.coords(item, left, 3, left + segment, _METER_HEIGHT - 3)
+            if disabled:
+                fill = _METER_DISABLED
+            elif index < lit:
+                fill = _METER_LIT[segment_zone(index)]
+            else:
+                fill = _METER_UNLIT
+            canvas.itemconfigure(item, fill=fill[side])
+        tick = meter_fraction(TARGET_FLOOR_DBFS) * width
+        canvas.coords(self._meter_tick, tick, 0, tick, _METER_HEIGHT)
+        tick_color = _METER_DISABLED if disabled else _METER_TICK
+        canvas.itemconfigure(self._meter_tick, fill=tick_color[side])
 
     def _poll_microphone_status(self) -> None:
         if self._closed:
@@ -2360,6 +2514,8 @@ class SettingsWindow:
 
         self._closed = True
         self._end_capture()
+        if getattr(self, "_microphone_test_running", False):
+            self._microphone_test.stop()
         statistics_token = getattr(self, "_statistics_token", None)
         if statistics_token is not None:
             statistics_token.set()

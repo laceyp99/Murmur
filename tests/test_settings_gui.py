@@ -1769,3 +1769,95 @@ def test_update_controls_mirror_updater_state(
     if status is not None:
         assert window._update_status_label.options == {"text": status}
     assert len(after_calls) == polls
+
+
+class FakeMicrophoneTest:
+    def __init__(self, selection):
+        self.selection = selection
+        self.started = []
+        self.stops = 0
+        self.reading = None
+        self.capturing = False
+
+    def start(self, preference):
+        self.started.append(preference)
+        return self.selection
+
+    def stop(self, *, resume=True):
+        self.stops += 1
+
+    def poll(self):
+        return self.reading
+
+    def capture_active(self):
+        return self.capturing
+
+
+def make_microphone_test_window(test):
+    window = settings_module.SettingsWindow.__new__(settings_module.SettingsWindow)
+    window.config = SimpleNamespace(microphone=None)
+    window._closed = False
+    window._microphone_test = test
+    window._microphone_test_running = False
+    window._meter_ballistics = settings_module.MeterBallistics()
+    window._microphone_choices = {
+        "System default": None,
+        "Headset (WASAPI)": {"name": "Headset", "hostapi": "WASAPI"},
+    }
+    window.microphone_var = FakeValue("Headset (WASAPI)")
+    window.microphone_test_button = Mock()
+    window.microphone_test_status = Mock()
+    window.root = Mock()
+    window._update_microphone_status = lambda: None
+    window._draw_microphone_meter = Mock()
+    return window
+
+
+def test_microphone_test_names_fallback_and_restarts_on_device_change():
+    from src.input_devices import InputDevice, InputSelection
+
+    laptop = InputDevice(0, "Laptop", "WASAPI")
+    test = FakeMicrophoneTest(InputSelection(laptop, "preferred_open_failed"))
+    window = make_microphone_test_window(test)
+
+    window._toggle_microphone_test()
+
+    window.microphone_test_button.configure.assert_called_with(text="Stop test")
+    window.microphone_test_status.configure.assert_called_with(
+        text="Testing: Laptop (WASAPI), fallback. Couldn't use Headset."
+    )
+    window.microphone_var.set("System default")
+    window._on_microphone_selected()
+    assert test.started == [{"name": "Headset", "hostapi": "WASAPI"}, None]
+
+    window._toggle_microphone_test()
+    assert test.stops == 1
+    assert not window._microphone_test_running
+
+
+def test_microphone_test_reports_disconnect_and_greys_out_during_capture():
+    from src.input_devices import InputDevice, InputSelection
+    from src.microphone_test import MeterReading
+
+    test = FakeMicrophoneTest(
+        InputSelection(InputDevice(1, "Headset", "WASAPI"), "preferred")
+    )
+    window = make_microphone_test_window(test)
+    window._toggle_microphone_test()
+    test.reading = MeterReading(running=False, disconnected=True)
+
+    window._poll_microphone_test()
+
+    assert not window._microphone_test_running
+    window.microphone_test_status.configure.assert_called_with(
+        text="Microphone disconnected."
+    )
+    window.microphone_test_button.configure.assert_any_call(text="Test microphone")
+    window.microphone_test_button.configure.assert_called_with(state="normal")
+
+    test.reading = MeterReading(running=False)
+    test.capturing = True
+    window._poll_microphone_test()
+
+    window.microphone_test_button.configure.assert_called_with(state="disabled")
+    assert window._draw_microphone_meter.call_args.kwargs == {"disabled": True}

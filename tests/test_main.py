@@ -174,6 +174,9 @@ class FakeRecorder:
     def set_recording_limit_callback(self, callback):
         self.recording_limit_callback = callback
 
+    def set_capture_start_callback(self, callback):
+        self.capture_start_callback = callback
+
 
 class FakeTray:
     def __init__(self):
