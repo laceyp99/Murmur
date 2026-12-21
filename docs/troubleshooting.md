@@ -13,6 +13,10 @@ change **Hotkey** on the General tab and save. See
 
 - Check the microphone shown in **Settings > General**. Use **Refresh** after
   connecting a device, or choose **System default** to follow Windows.
+- Click **Test microphone** and speak. If the meter stays empty, check the
+  device's mute switch, its input volume, and Windows microphone privacy
+  settings. If it barely moves, move closer or raise the input volume until
+  speech reaches the yellow.
 - After a preferred microphone disconnects, check **Using** or **Will use** in
   Settings before the next recording. A fallback input can open successfully but
   detect no speech if you keep speaking into the disconnected microphone.

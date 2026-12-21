@@ -31,6 +31,10 @@ flowchart LR
     Reset --> Edit
     Action -->|Refresh microphones| Refresh["Reinitialize PortAudio after capture closes"]
     Refresh --> Edit
+    Action -->|Test microphone| MicTest["Meter the selected input for up to 30 s"]
+    MicTest -->|Stop, close, timeout, or unplug| Edit
+    MicTest -->|Hotkey starts dictation| Yield["End the test, then record"]
+    Yield --> Edit
     Action -->|Test Ollama| AsyncTest["Run endpoint/model check in worker"]
     AsyncTest --> Result["Poll result on UI thread"]
     Result --> Edit
@@ -81,9 +85,9 @@ Resetting the tab or saving other settings preserves the saved device preference
 
 **Microphone** offers System default and the available input devices. Refresh
 reinitializes the audio backend and updates the list after plugging in a device.
-If a recording is active, the refresh waits until its stream closes. Settings shows the saved preference
-separately from the microphone currently in use, or the microphone that would
-be tried next when no stream is open. If the preferred microphone is missing or
+If a recording is active, the refresh waits until its stream closes. Under the
+menu, Settings shows the microphone currently in use, or the one that would be
+tried next when no stream is open. If the preferred microphone is missing or
 fails to open, Murmur tries the current Windows default and keeps the saved
 preference. Reconnecting the preferred microphone does not interrupt a recording;
 click Refresh after reconnecting, then try it at the next stream start. An
@@ -91,13 +95,24 @@ unexpected stream stop also queues a backend refresh after capture closes.
 If neither input can open, Murmur reports an error and the hotkey remains usable
 for another attempt after the input problem is fixed.
 
+**Test microphone** checks the selected input before you save it. The line
+under the meter names the device being tested and says when Murmur fell back
+to another one, as dictation would. Picking another
+device restarts the test. The test stops after 30 seconds, when you click
+**Stop test**, when you close Settings, or when the device disconnects.
+Pressing the dictation hotkey ends the test and starts recording, and the test
+button stays unavailable until capture finishes. Test audio only moves the
+meter; Murmur does not transcribe, save, or send it, and it does not count
+toward statistics or touch the clipboard.
+
 **Keep microphone ready** is off by default. Turn it on if the opening words get
 cut off when you speak right after the hotkey. Murmur then keeps the microphone
 open while it runs, so the Windows microphone indicator stays on. Idle audio is
 discarded and never reaches VAD, transcription, or training-data logging. If
 the microphone does not start within three seconds at launch, Murmur falls back
 to opening it on each hotkey press. Refresh or an unplugged microphone closes
-the idle stream, and the next recording reopens it. A new microphone choice
+the idle stream, and the next recording reopens it. A microphone test pauses
+the idle stream and reopens it when the test ends. A new microphone choice
 takes effect at the next hotkey press.
 
 ## Dictation shortcut

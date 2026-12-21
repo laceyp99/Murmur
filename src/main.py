@@ -20,6 +20,7 @@ from .config import get_config
 from .hotkey import HotkeyManager, HotkeyState, RecordingRequest
 from .logger import get_logger
 from .media_control import get_media_controller
+from .microphone_test import MicrophoneTest
 from .observations import (
     ObservationCallback,
     TranscriptionObservation,
@@ -137,6 +138,11 @@ class MurmurApp:
         )
         diagnostics.debug("Initializing dictation services.")
         self.recorder = AudioRecorder()
+        self.microphone_test = MicrophoneTest(self.recorder)
+        # Dictation wins: a recording ends any Settings microphone test first.
+        self.recorder.set_capture_start_callback(
+            lambda: self.microphone_test.stop(resume=False)
+        )
         self.transcriber = Transcriber()
         self.segmenter: WebRTCVADSegmenter | None = None
         self.live_segmenter: LiveVADSegmentationWorker | None = None
@@ -173,6 +179,7 @@ class MurmurApp:
 
         from .settings_gui import (
             set_hotkey_manager,
+            set_microphone_test,
             set_overlay_audio_source,
             set_overlay_cancel_callback,
             set_overlay_recording_limit,
@@ -181,6 +188,7 @@ class MurmurApp:
         )
 
         set_hotkey_manager(self.hotkey_manager, self._refresh_hotkey_status)
+        set_microphone_test(self.microphone_test)
         set_overlay_cancel_callback(self._on_recording_cancel)
         set_overlay_recovery_callback(self._on_recovery)
         set_overlay_audio_source(lambda count: self.recorder.recent_blocks(count))
@@ -389,6 +397,8 @@ class MurmurApp:
             self.tray.stop()
         # Release even an idle persistent stream before model work can delay
         # shutdown. close() also prevents an in-flight warmup from reopening it.
+        with contextlib.suppress(Exception):
+            self.microphone_test.stop(resume=False)
         try:
             self.recorder.close()
         except Exception:
