@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 import tkinter as tk
+import tkinter.font as tkfont
 import weakref
 from ctypes import wintypes
 from datetime import datetime
@@ -36,11 +37,11 @@ from .input_devices import (
 from .llm_postprocess import check_ollama_connection
 from .logger import get_logger
 from .microphone_test import (
+    METER_FLOOR_DBFS,
+    METER_SCALE_DBFS,
     METER_SEGMENTS,
-    TARGET_FLOOR_DBFS,
     MeterBallistics,
     lit_segments,
-    meter_fraction,
     segment_zone,
 )
 from .recording_overlay import RecordingOverlay
@@ -318,9 +319,10 @@ _METER_LIT: dict[Zone, tuple[str, str]] = {
 }
 _METER_UNLIT = ("gray74", "gray30")
 _METER_DISABLED = ("gray80", "gray23")
-_METER_TICK = ("gray30", "gray75")
+_METER_SCALE_TEXT = ("gray40", "gray60")
 _METER_BACKGROUND = ("gray86", "gray17")  # the General tab's fill
-_METER_HEIGHT = 14
+_METER_BAR_HEIGHT = 8
+_METER_SCALE_GAP = 3
 _METER_POLL_MS = 50
 _MICROPHONE_TEST_TEXT = "Test microphone"
 
@@ -501,6 +503,18 @@ def _process_ui_request(
 def _configure_customtkinter() -> None:
     ctk.set_appearance_mode("system")
     ctk.set_default_color_theme("blue")
+
+
+class _CenteredOptionMenu(ctk.CTkOptionMenu):
+    """Option menu whose arrow sits in the middle of its darker square."""
+
+    def _draw(self, no_color_updates: bool = False) -> None:
+        super()._draw(no_color_updates)
+        # The glyph CustomTkinter draws the arrow with has its ink about a
+        # tenth of its size right of center. _draw resets the coordinates
+        # each time, so this nudge never accumulates.
+        size = self._apply_widget_scaling(self._current_height / 3)
+        self._canvas.move("dropdown_arrow", -round(size / 10), 0)
 
 
 def _microphone_test_text(
@@ -1476,7 +1490,7 @@ class SettingsWindow:
         controls.grid(row=1, column=0, sticky="ew", pady=(4, 0))
         controls.grid_columnconfigure(0, weight=1)
         self.microphone_var = tk.StringVar(master=self.root)
-        self.microphone_menu = ctk.CTkOptionMenu(
+        self.microphone_menu = _CenteredOptionMenu(
             controls,
             variable=self.microphone_var,
             values=["System default"],
@@ -1517,15 +1531,27 @@ class SettingsWindow:
             command=self._toggle_microphone_test,
         )
         self.microphone_test_button.grid(row=0, column=2, padx=(8, 0))
+        scale_font = tkfont.Font(root=self.root, family="Segoe UI", size=8)
         self.microphone_meter = ctk.CTkCanvas(
-            frame, height=_METER_HEIGHT, highlightthickness=0, borderwidth=0
+            frame,
+            height=_METER_BAR_HEIGHT
+            + _METER_SCALE_GAP
+            + scale_font.metrics("linespace"),
+            highlightthickness=0,
+            borderwidth=0,
         )
-        self.microphone_meter.grid(row=3, column=0, sticky="ew", pady=(8, 0))
+        # Spacing centers the meter between the text lines above and below it.
+        self.microphone_meter.grid(row=3, column=0, sticky="ew", pady=(5, 0))
         self._meter_segments = [
             self.microphone_meter.create_rectangle(0, 0, 0, 0, width=0)
             for _ in range(METER_SEGMENTS)
         ]
-        self._meter_tick = self.microphone_meter.create_line(0, 0, 0, 0, width=2)
+        self._meter_scale = [
+            self.microphone_meter.create_text(
+                0, 0, text=str(dbfs), font=scale_font, anchor="n"
+            )
+            for dbfs in METER_SCALE_DBFS
+        ]
         self.microphone_test_status = ctk.CTkLabel(
             frame,
             text="",
@@ -1533,8 +1559,11 @@ class SettingsWindow:
             justify="left",
             wraplength=580,
             text_color=("gray35", "gray70"),
+            height=18,
         )
-        self.microphone_test_status.grid(row=4, column=0, sticky="ew", pady=(4, 0))
+        self.microphone_test_status.grid(row=4, column=0, sticky="ew", pady=(7, 0))
+        # The meter block is taller than other rows; keep it close to the next one.
+        frame.grid_configure(pady=(10, 0))
         self.root.after(_METER_POLL_MS, self._poll_microphone_test)
 
     def _on_microphone_selected(self) -> None:
@@ -1604,7 +1633,7 @@ class SettingsWindow:
         lit = 0 if disabled else lit_segments(level)
         for index, item in enumerate(self._meter_segments):
             left = index * (segment + gap)
-            canvas.coords(item, left, 3, left + segment, _METER_HEIGHT - 3)
+            canvas.coords(item, left, 0, left + segment, _METER_BAR_HEIGHT)
             if disabled:
                 fill = _METER_DISABLED
             elif index < lit:
@@ -1612,10 +1641,14 @@ class SettingsWindow:
             else:
                 fill = _METER_UNLIT
             canvas.itemconfigure(item, fill=fill[side])
-        tick = meter_fraction(TARGET_FLOOR_DBFS) * width
-        canvas.coords(self._meter_tick, tick, 0, tick, _METER_HEIGHT)
-        tick_color = _METER_DISABLED if disabled else _METER_TICK
-        canvas.itemconfigure(self._meter_tick, fill=tick_color[side])
+        step = -METER_FLOOR_DBFS / METER_SEGMENTS
+        for dbfs, item in zip(METER_SCALE_DBFS, self._meter_scale, strict=True):
+            # Each label sits on the gap where its segment boundary falls.
+            boundary = (dbfs - METER_FLOOR_DBFS) / step
+            x = min(width, max(0.0, boundary * (segment + gap) - gap / 2))
+            anchor = "nw" if x == 0 else "ne" if x == width else "n"
+            canvas.coords(item, x, _METER_BAR_HEIGHT + _METER_SCALE_GAP)
+            canvas.itemconfigure(item, anchor=anchor, fill=_METER_SCALE_TEXT[side])
 
     def _poll_microphone_status(self) -> None:
         if self._closed:
@@ -1703,11 +1736,6 @@ class SettingsWindow:
         preference = normalize_value(
             self.config.microphone, SETTINGS_BY_KEY["microphone"]
         )
-        preferred = (
-            "System default"
-            if preference is None
-            else f"{preference['name']} ({preference['hostapi']})"
-        )
         pending = ""
         if self._selected_microphone() != preference:
             pending = f"\nSelected: {self.microphone_var.get()} (save to apply)"
@@ -1727,9 +1755,7 @@ class SettingsWindow:
             except Exception as exc:
                 diagnostics.debug("Microphone selection unavailable.", exception=exc)
                 using = "No microphone is available."
-        self.microphone_status.configure(
-            text=f"Preferred: {preferred}\n{using}{pending}"
-        )
+        self.microphone_status.configure(text=f"{using}{pending}")
 
     def _add_switch(
         self,

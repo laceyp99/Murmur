@@ -552,7 +552,7 @@ def test_unsaved_microphone_choice_is_labeled_pending(monkeypatch):
 
     window._update_microphone_status()
 
-    assert "Preferred: System default" in configured[-1]["text"]
+    assert "Preferred" not in configured[-1]["text"]
     assert "Will use: Laptop (WASAPI)" in configured[-1]["text"]
     assert "Selected: Focusrite (WASAPI) (save to apply)" in configured[-1]["text"]
 

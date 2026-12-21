@@ -122,7 +122,7 @@ def test_meter_lights_faint_noise_and_colors_only_the_loud_end():
     assert lit_segments(-54.0) == 2  # exactly two 3 dB segments
     assert lit_segments(to_dbfs(1.0)) == METER_SEGMENTS
     zones = [segment_zone(index) for index in range(METER_SEGMENTS)]
-    assert zones == ["green"] * 16 + ["yellow"] * 3 + ["red"]
+    assert zones == ["green"] * 11 + ["yellow"] * 6 + ["red"] * 3
 
 
 def test_meter_rises_at_once_and_falls_within_about_300_ms():

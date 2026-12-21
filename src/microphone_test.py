@@ -37,10 +37,11 @@ TEST_BLOCK_SECONDS = 0.05
 # can carry) in 3 dB segments.
 METER_FLOOR_DBFS = -60.0
 METER_SEGMENTS = 20
-YELLOW_FROM_DBFS = -12.0
-RED_FROM_DBFS = -3.0
-# Normal speech should light the meter past this mark.
-TARGET_FLOOR_DBFS = -30.0
+# 11 green, 6 yellow, and 3 red segments.
+YELLOW_FROM_DBFS = -27.0
+RED_FROM_DBFS = -9.0
+# Scale labels, sparse at the bottom and dense near the top like a mixer.
+METER_SCALE_DBFS = (-60, -48, -36, -27, -18, -9, -6, -3, 0)
 # Fast enough to cross the whole meter in 300 ms.
 FALL_DB_PER_SECOND = 200.0
 

@@ -85,9 +85,9 @@ Resetting the tab or saving other settings preserves the saved device preference
 
 **Microphone** offers System default and the available input devices. Refresh
 reinitializes the audio backend and updates the list after plugging in a device.
-If a recording is active, the refresh waits until its stream closes. Settings shows the saved preference
-separately from the microphone currently in use, or the microphone that would
-be tried next when no stream is open. If the preferred microphone is missing or
+If a recording is active, the refresh waits until its stream closes. Under the
+menu, Settings shows the microphone currently in use, or the one that would be
+tried next when no stream is open. If the preferred microphone is missing or
 fails to open, Murmur tries the current Windows default and keeps the saved
 preference. Reconnecting the preferred microphone does not interrupt a recording;
 click Refresh after reconnecting, then try it at the next stream start. An
@@ -96,11 +96,11 @@ If neither input can open, Murmur reports an error and the hotkey remains usable
 for another attempt after the input problem is fixed.
 
 **Test microphone** checks the selected input before you save it. A meter
-lights from left to right as sound arrives: green for normal levels, yellow
-when loud, and red near clipping (the point where audio gets cut off and
-distorts). Normal speech should reach past the tick mark. A few faint green
-segments mean the input is live but quiet; an empty meter means no sound is
-reaching Murmur. The line under the meter names the device being tested and
+lights from left to right as sound arrives, with a dB scale from -60 to 0
+underneath: green below -27 dB, yellow up to -9 dB, and red near clipping
+(the point where audio gets cut off and distorts). Speech usually peaks in the
+yellow. A few faint green segments mean the input is live but quiet; an empty
+meter means no sound is reaching Murmur. The line under the meter names the device being tested and
 says when Murmur fell back to another one, as dictation would. Picking another
 device restarts the test. The test stops after 30 seconds, when you click
 **Stop test**, when you close Settings, or when the device disconnects.
