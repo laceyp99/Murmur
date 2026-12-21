@@ -95,13 +95,9 @@ unexpected stream stop also queues a backend refresh after capture closes.
 If neither input can open, Murmur reports an error and the hotkey remains usable
 for another attempt after the input problem is fixed.
 
-**Test microphone** checks the selected input before you save it. A meter
-lights from left to right as sound arrives, with a dB scale from -60 to 0
-underneath: green below -27 dB, yellow up to -9 dB, and red near clipping
-(the point where audio gets cut off and distorts). Speech usually peaks in the
-yellow. A few faint green segments mean the input is live but quiet; an empty
-meter means no sound is reaching Murmur. The line under the meter names the device being tested and
-says when Murmur fell back to another one, as dictation would. Picking another
+**Test microphone** checks the selected input before you save it. The line
+under the meter names the device being tested and says when Murmur fell back
+to another one, as dictation would. Picking another
 device restarts the test. The test stops after 30 seconds, when you click
 **Stop test**, when you close Settings, or when the device disconnects.
 Pressing the dictation hotkey ends the test and starts recording, and the test
