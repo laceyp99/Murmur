@@ -7,6 +7,12 @@ Release versions are declared in `pyproject.toml`.
 
 ## [Unreleased]
 
+## [0.2.18] - 2026-12-22
+
+### Fixed
+
+- With **Keep microphone ready** enabled, Murmur now refreshes a stalled or disconnected microphone in the background. If input stops during dictation, Murmur tries to transcribe the audio it already captured.
+
 ## [0.2.17] - 2026-12-20
 
 ### Added
