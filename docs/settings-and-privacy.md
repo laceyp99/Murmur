@@ -89,8 +89,11 @@ If a recording is active, the refresh waits until its stream closes. Under the
 menu, Settings shows the microphone currently in use, or the one that would be
 tried next when no stream is open. If the preferred microphone is missing or
 fails to open, Murmur tries the current Windows default and keeps the saved
-preference. Reconnecting the preferred microphone does not interrupt a recording;
-click Refresh after reconnecting, then try it at the next stream start. An
+preference. With **Keep microphone ready** on, Murmur checks for new Windows
+inputs while the preferred microphone is missing and the fallback is idle.
+When the input count increases, Murmur refreshes the list and retries the
+saved microphone. It waits for any recording to finish first. If the count
+stays the same, or the device still shows as unavailable, click Refresh. An
 unexpected stream stop also queues a backend refresh after capture closes.
 If neither input can open, Murmur reports an error and the hotkey remains usable
 for another attempt after the input problem is fixed.
@@ -110,8 +113,8 @@ cut off when you speak right after the hotkey. Murmur then keeps the microphone
 open while it runs, so the Windows microphone indicator stays on. Idle audio is
 discarded and never reaches VAD, transcription, or training-data logging. If
 the microphone does not start within three seconds at launch, Murmur falls back
-to opening it on each hotkey press. Refresh or an unplugged microphone closes
-the idle stream, and the next recording reopens it. A microphone test pauses
+to opening it on each hotkey press. Refresh closes the idle stream until the
+next recording. A disconnect triggers one background reopen. A microphone test pauses
 the idle stream and reopens it when the test ends. A new microphone choice
 takes effect at the next hotkey press.
 

@@ -359,7 +359,10 @@ class AudioRecorder:
                 self._last_progress = time.monotonic()
                 if not self._first_callback.is_set():
                     self._last_callback = self._last_progress
-                diagnostics.debug("Opened microphone stream.")
+                if selection.reason in ("preferred", "system_default"):
+                    diagnostics.debug("Opened selected microphone stream.")
+                else:
+                    diagnostics.debug("Opened fallback microphone stream.")
                 self._selection = selection
                 input_status.set_active(selection)
                 with callback_state.lock:
@@ -375,7 +378,9 @@ class AudioRecorder:
             input_status.set_error(f"Could not open a microphone: {exc}")
             raise
 
-    def _recover_idle_stream(self, stream: InputStream, *, active: bool) -> bool:
+    def _recover_idle_stream(
+        self, stream: InputStream, *, active: bool, input_added: bool = False
+    ) -> bool:
         """Retire a failed idle stream unless the hotkey won the race."""
         with self._lifecycle_lock, input_backend.lock:
             if self._closed or self._stream is not stream:
@@ -386,7 +391,7 @@ class AudioRecorder:
                     return False
             gap = time.monotonic() - self._last_callback
             manual = input_backend.refresh_pending
-            if active and not manual and gap < _STALL_SECONDS:
+            if active and not manual and not input_added and gap < _STALL_SECONDS:
                 return False
             # One startup block followed by another stall is not a healthy retry.
             short_lived = (
@@ -396,15 +401,18 @@ class AudioRecorder:
             received_audio = self._first_callback.is_set()
             try:
                 if not manual:
-                    diagnostics.warning(
-                        "Idle microphone callbacks stalled. Refreshing input.",
-                        elapsed_s=gap,
-                    )
+                    if input_added:
+                        diagnostics.debug("Input added. Retrying preferred microphone.")
+                    else:
+                        diagnostics.warning(
+                            "Idle microphone callbacks stalled. Refreshing input.",
+                            elapsed_s=gap,
+                        )
                     input_backend.mark_stale()
                 self._release_stream()
                 if manual or self._closed or not self._keep_ready():
                     return True
-                if not received_audio or short_lived:
+                if not input_added and (not received_audio or short_lived):
                     self._report_readiness_failure()
                     return True
                 # Let the new watcher check for callbacks. Waiting here would
@@ -436,12 +444,24 @@ class AudioRecorder:
                     )
                     active = False
                 refresh_idle = input_backend.refresh_pending
+                missing = (
+                    self._selection is not None
+                    and self._selection.reason == "preferred_missing"
+                )
             if not recording:
+                # Probe outside the locks. The hotkey must not wait on Windows
+                # enumeration, and the device resolver still decides what opens.
+                input_added = (
+                    missing and self._keep_ready() and input_backend.input_added()
+                )
                 if (
                     not active
                     or refresh_idle
+                    or input_added
                     or time.monotonic() - self._last_callback >= _STALL_SECONDS
-                ) and self._recover_idle_stream(stream, active=active):
+                ) and self._recover_idle_stream(
+                    stream, active=active, input_added=input_added
+                ):
                     return
                 continue
             if (

@@ -25,6 +25,7 @@ flowchart LR
     Idle["Keep microphone ready"] --> Monitor{"Disconnected or no blocks for 3 s?"}
     Monitor -->|yes| Reopen["Refresh and reopen in background"]
     Reopen -->|blocks arrive| Idle
+    Idle -->|fallback idle and Windows input count increases| Reopen
     Reopen -->|open fails or no first block| OnDemand["Open on next hotkey"]
     OnDemand --> InputResolver
     Recorder --> CaptureCommit{"Commit capture before cancellation?"}
@@ -151,6 +152,12 @@ can recover from a later stall. The hotkey also checks for stale
 input in case it arrives before the next monitor check. It can wait for a
 driver reset in progress, but background recovery releases the recording lock
 before waiting for audio.
+
+When the selected device is missing, the idle fallback monitor compares the
+live Windows input count with the count at PortAudio initialization. An increase
+triggers a background refresh and the usual name and host API match. An
+unrelated input cannot replace the saved preference. A recording that starts
+during the check keeps its input until stop.
 
 During recording, three seconds without a block entering the recording buffer
 triggers the same recovery as a disconnect. Silent samples count as progress.

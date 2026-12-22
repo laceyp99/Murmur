@@ -266,6 +266,50 @@ def test_ready_stream_invalidated_before_next_session(monkeypatch, change):
     recorder.close()
 
 
+@pytest.mark.parametrize("returning_name", ["Focusrite", "Other"])
+def test_idle_fallback_rechecks_saved_input_on_windows_arrival(
+    monkeypatch, isolated_input_backend, returning_name
+):
+    recorder, backend = make_ready_recorder(monkeypatch)
+    recorder.config._values["microphone"] = {
+        "name": "Focusrite",
+        "hostapi": "Windows WASAPI",
+    }
+    live_devices = list(backend.devices)
+    monkeypatch.setattr(
+        "src.input_devices.windows_input_count", lambda: len(live_devices)
+    )
+    # PortAudio sees the Windows list only when reinitialized.
+    isolated_input_backend.backend._initialize = lambda: setattr(
+        backend, "devices", list(live_devices)
+    )
+    isolated_input_backend.request_refresh()
+    monkeypatch.setattr(threading.Thread, "start", lambda self: None)
+    assert recorder.prepare()
+    fallback = recorder._stream
+    assert input_status.get_status().active.reason == "preferred_missing"
+    assert not isolated_input_backend.input_added()
+    live_devices.append({"name": returning_name, "hostapi": 0, "max_input_channels": 1})
+
+    # A hotkey that wins the race keeps its current input until stop.
+    recorder.start_recording()
+    assert not recorder._recover_idle_stream(fallback, active=True, input_added=True)
+    fallback.kwargs["callback"](np.ones((2, 1)), 2, None, None)
+    assert len(recorder.stop_recording().audio) == 2
+    assert not fallback.closed
+    ticks = iter([None, None])
+    monkeypatch.setattr("src.audio.time.sleep", lambda _: next(ticks))
+    recorder._watch_stream(fallback)
+    assert fallback.closed
+    assert not isolated_input_backend.input_added()
+    expected = 1 if returning_name == "Focusrite" else 0
+    replacement = recorder._stream
+    assert replacement.kwargs["device"] == expected
+    recorder.start_recording()
+    assert recorder._stream is replacement
+    recorder.close()
+
+
 @pytest.mark.parametrize("active", [False, True])
 def test_idle_failure_reopens_before_hotkey(
     monkeypatch, isolated_input_backend, active
