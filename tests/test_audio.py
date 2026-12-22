@@ -123,6 +123,60 @@ def test_prepare_discards_idle_audio_and_reuses_stream_across_sessions(monkeypat
         recorder.start_recording()
 
 
+def test_stalled_active_idle_stream_reopens_on_hotkey(
+    monkeypatch, isolated_input_backend
+):
+    recorder, backend = make_ready_recorder(monkeypatch)
+    assert recorder.prepare()
+    old = recorder._stream
+    recorder._last_callback -= 4
+    recorder.start_recording()
+    assert old.closed
+    assert isolated_input_backend.generation == 1
+    assert len(backend.streams) == 2
+    np.testing.assert_array_equal(recorder.stop_recording().audio, [1, 1])
+    recorder.close()
+
+
+def test_stall_after_silent_audio_preserves_buffer(monkeypatch, isolated_input_backend):
+    recorder, _ = make_ready_recorder(monkeypatch)
+    monkeypatch.setattr(threading.Thread, "start", lambda self: None)
+    assert recorder.prepare()
+    errors = []
+    recorder.set_capture_error_callback(errors.append)
+    recorder.start_recording()
+    stream = recorder._stream
+    recorder._last_progress -= 4
+    stream.kwargs["callback"](np.zeros((2, 1)), 2, None, None)
+    assert not recorder._report_capture_error("stall", only_if_stalled=True)
+    recorder._last_progress -= 4
+    recorder._watch_stream(stream)
+    assert errors == ["Microphone stopped delivering audio"]
+    np.testing.assert_array_equal(recorder.stop_recording().audio, [0, 0])
+    assert stream.closed
+    assert isolated_input_backend.generation == 1
+    recorder.close()
+
+
+def test_empty_warm_capture_refreshes_even_before_watchdog(
+    monkeypatch, isolated_input_backend
+):
+    recorder, _ = make_ready_recorder(monkeypatch)
+    assert recorder.prepare()
+    stream = recorder._stream
+    stream.time = 10.0
+    recorder.start_recording()
+    stream.kwargs["callback"](
+        np.ones((2, 1)), 2, SimpleNamespace(inputBufferAdcTime=1.0), None
+    )
+    assert recorder.stop_recording() is None
+    assert stream.closed
+    assert isolated_input_backend.generation == 1
+    recorder.start_recording()
+    np.testing.assert_array_equal(recorder.stop_recording().audio, [1, 1])
+    recorder.close()
+
+
 def test_warm_start_crops_only_pre_activation_samples(monkeypatch):
     recorder, _ = make_ready_recorder(monkeypatch)
     assert recorder.prepare()
@@ -212,17 +266,58 @@ def test_ready_stream_invalidated_before_next_session(monkeypatch, change):
     recorder.close()
 
 
-def test_idle_device_failure_releases_without_prior_session_error(monkeypatch):
-    recorder, _ = make_ready_recorder(monkeypatch)
+@pytest.mark.parametrize("active", [False, True])
+def test_idle_failure_reopens_before_hotkey(
+    monkeypatch, isolated_input_backend, active
+):
+    recorder, backend = make_ready_recorder(monkeypatch)
     errors = []
     recorder.set_capture_error_callback(errors.append)
     assert recorder.prepare()
     stream = recorder._stream
-    stream.active = False
+    stream.active = active
+    if active:
+        recorder._last_callback -= 4
     recorder._watch_stream(stream)
     assert stream.closed
-    assert recorder._stream is None
+    replacement = recorder._stream
+    assert replacement is backend.streams[1]
+    assert isolated_input_backend.generation == 1
+    assert not recorder.is_recording()
+    recorder.start_recording()
+    assert recorder._stream is replacement
+    replacement.kwargs["callback"](np.ones((2, 1)), 2, None, None)
+    assert len(recorder.stop_recording().audio) == 2
     assert errors == []
+    recorder.close()
+
+
+def test_idle_replacement_without_callbacks_falls_back_to_on_demand(monkeypatch):
+    recorder, backend = make_ready_recorder(monkeypatch)
+    assert recorder.prepare()
+    original = recorder._stream
+    backend.on_start = None
+    recorder._last_callback -= 4
+    recorder._watch_stream(original)
+    replacement = recorder._stream
+    recorder._last_callback -= 4
+    recorder._watch_stream(replacement)
+    assert replacement.closed
+    assert recorder._stream is None
+    assert len(backend.streams) == 2
+    recorder.start_recording()
+    assert recorder.is_recording()
+    recorder.close()
+
+
+def test_idle_recovery_leaves_new_recording_alone(monkeypatch):
+    recorder, _ = make_ready_recorder(monkeypatch)
+    assert recorder.prepare()
+    stream = recorder._stream
+    recorder.start_recording()
+    assert not recorder._recover_idle_stream(stream, active=False)
+    assert not stream.closed
+    assert recorder.is_recording()
     recorder.close()
 
 
@@ -895,6 +990,7 @@ def test_audio_callback_notifies_recording_limit_once(monkeypatch):
 
     assert limit_events == [pytest.approx(0.5)]
     assert recorder.is_recording() is False
+    recorder.close()
 
 
 @pytest.mark.parametrize("invalid_duration", [None, 0, -1, "five"])
@@ -922,6 +1018,7 @@ def test_capture_start_callback_runs_before_the_microphone_opens(monkeypatch):
 
     assert opened_before == [0]
     assert recorder.is_recording()
+    recorder.close()
 
 
 def test_failing_capture_start_callback_does_not_block_recording(monkeypatch):
@@ -935,6 +1032,7 @@ def test_failing_capture_start_callback_does_not_block_recording(monkeypatch):
     recorder.start_recording()
 
     assert recorder.is_recording()
+    recorder.close()
 
 
 def test_run_while_idle_releases_ready_stream_but_not_a_recording(monkeypatch):
@@ -949,3 +1047,4 @@ def test_run_while_idle_releases_ready_stream_but_not_a_recording(monkeypatch):
     recorder.start_recording()
     assert recorder.run_while_idle(lambda: "ran") is None
     assert recorder._stream is not None
+    recorder.close()

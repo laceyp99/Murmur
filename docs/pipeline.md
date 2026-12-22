@@ -22,6 +22,11 @@ flowchart LR
     InputResolver --> Recorder["AudioRecorder starts capture"]
     Refresh["Settings Refresh or stopped input"] --> DeferredRefresh["Refresh PortAudio after stream closes"]
     DeferredRefresh --> InputResolver
+    Idle["Keep microphone ready"] --> Monitor{"Disconnected or no blocks for 3 s?"}
+    Monitor -->|yes| Reopen["Refresh and reopen in background"]
+    Reopen -->|blocks arrive| Idle
+    Reopen -->|open fails or no first block| OnDemand["Open on next hotkey"]
+    OnDemand --> InputResolver
     Recorder --> CaptureCommit{"Commit capture before cancellation?"}
     CaptureCommit -->|yes| OverlayRecording["Show timer and loudness bars"]
     OverlayRecording --> LiveWorker["Start live transcription worker"]
@@ -135,6 +140,19 @@ registration, and idle callbacks are dropped without copying. The hotkey then
 records from the running stream, trimming the first block to the activation
 time when the driver reports timestamps. Stop keeps a healthy stream open; Exit
 closes it before model teardown.
+
+With **Keep microphone ready**, the background monitor checks about every
+300 ms. It refreshes and reopens a disconnected idle stream or one that has
+delivered no blocks for three seconds, even if the driver reports it as active.
+If reopening fails or the replacement delivers no blocks for three seconds,
+Murmur falls back to opening on demand. The hotkey also checks for stale
+input in case it arrives before the next monitor check. It can wait for a
+driver reset in progress, but background recovery releases the recording lock
+before waiting for audio.
+
+During recording, three seconds without a block entering the recording buffer
+triggers the same recovery as a disconnect. Silent samples count as progress.
+Stopping with an empty buffer also requests a refresh before the next recording.
 
 At stream start, the shared input resolver tries the saved microphone, then the
 current Windows default if the preferred input is missing or cannot open. It

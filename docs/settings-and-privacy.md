@@ -270,6 +270,13 @@ and raw exception messages, even with debug details enabled. Diagnostics and
 training data are independent. Turning on one leaves the other unchanged.
 
 Choose **Open Logs Folder** to find `%APPDATA%\murmur\logs\murmur.log`.
+
+For microphone problems, look for `Idle microphone callbacks stalled`,
+`Microphone capture stalled`, or `Empty capture`. Debug details show whether
+Murmur opened or reused the stream. For an empty recording, a positive
+`Fully trimmed blocks` count means audio arrived but its timestamps placed it
+before the hotkey press. A zero count means no blocks reached that filter.
+
 Murmur keeps the current file and up to four backups of about 1 MB each.
 Older logs expire by size, so they can remain indefinitely on a quiet system.
 To stop collection and remove existing files, turn off diagnostic logging,

@@ -1479,6 +1479,7 @@ def test_on_recording_start_leaves_recorder_reusable_after_failed_stream_start(
     assert app.hotkey_manager.idle_calls == 1
     # The recording pulse is requested only after the input stream started.
     assert overlay_calls[1:] == ["stream-started", ("recording", 2, "")]
+    app.recorder.close()
 
 
 def test_on_recording_stop_finalizes_live_pipeline_and_resumes_media(
