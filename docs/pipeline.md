@@ -144,8 +144,10 @@ closes it before model teardown.
 With **Keep microphone ready**, the background monitor checks about every
 300 ms. It refreshes and reopens a disconnected idle stream or one that has
 delivered no blocks for three seconds, even if the driver reports it as active.
-If reopening fails or the replacement delivers no blocks for three seconds,
-Murmur falls back to opening on demand. The hotkey also checks for stale
+Murmur tries one background reopen. If it fails or the replacement stalls
+again before delivering blocks for three seconds, Murmur opens on demand.
+Once input lasts three seconds or a dictation captures audio, the monitor
+can recover from a later stall. The hotkey also checks for stale
 input in case it arrives before the next monitor check. It can wait for a
 driver reset in progress, but background recovery releases the recording lock
 before waiting for audio.

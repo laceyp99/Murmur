@@ -94,6 +94,7 @@ class AudioRecorder:
         self._closed = False
         self._first_callback = threading.Event()
         self._last_callback = 0.0
+        self._recovery_started: float | None = None
         self._last_progress = 0.0
         self._trimmed_blocks = 0
         self._selection = None
@@ -288,6 +289,7 @@ class AudioRecorder:
                 return
 
             self._activation_time = None
+            self._recovery_started = None
             if reusable and not preparing and self._stream is not None:
                 with contextlib.suppress(Exception):
                     self._activation_time = float(self._stream.time)
@@ -386,6 +388,11 @@ class AudioRecorder:
             manual = input_backend.refresh_pending
             if active and not manual and gap < _STALL_SECONDS:
                 return False
+            # One startup block followed by another stall is not a healthy retry.
+            short_lived = (
+                self._recovery_started is not None
+                and self._last_callback - self._recovery_started < _STALL_SECONDS
+            )
             received_audio = self._first_callback.is_set()
             try:
                 if not manual:
@@ -397,13 +404,13 @@ class AudioRecorder:
                 self._release_stream()
                 if manual or self._closed or not self._keep_ready():
                     return True
-                if not received_audio:
-                    # A replacement that never produced a block must not loop forever.
+                if not received_audio or short_lived:
                     self._report_readiness_failure()
                     return True
                 # Let the new watcher check for callbacks. Waiting here would
                 # block the hotkey for the entire readiness timeout.
                 self._start_recording(preparing=True)
+                self._recovery_started = time.monotonic()
             except Exception as exc:
                 diagnostics.debug(
                     "Background microphone recovery failed.", exception=exc

@@ -292,11 +292,15 @@ def test_idle_failure_reopens_before_hotkey(
     recorder.close()
 
 
-def test_idle_replacement_without_callbacks_falls_back_to_on_demand(monkeypatch):
+@pytest.mark.parametrize("initial_block", [False, True])
+def test_short_lived_idle_replacement_falls_back_to_on_demand(
+    monkeypatch, initial_block
+):
     recorder, backend = make_ready_recorder(monkeypatch)
     assert recorder.prepare()
     original = recorder._stream
-    backend.on_start = None
+    if not initial_block:
+        backend.on_start = None
     recorder._last_callback -= 4
     recorder._watch_stream(original)
     replacement = recorder._stream
@@ -307,6 +311,26 @@ def test_idle_replacement_without_callbacks_falls_back_to_on_demand(monkeypatch)
     assert len(backend.streams) == 2
     recorder.start_recording()
     assert recorder.is_recording()
+    recorder.close()
+
+
+def test_sustained_idle_input_allows_recovery_after_a_later_stall(monkeypatch):
+    recorder, backend = make_ready_recorder(monkeypatch)
+    now = 10.0
+    monkeypatch.setattr(
+        "src.audio.time", SimpleNamespace(monotonic=lambda: now, time=lambda: now)
+    )
+    monkeypatch.setattr(threading.Thread, "start", lambda self: None)
+    assert recorder.prepare()
+    now += 4
+    assert recorder._recover_idle_stream(recorder._stream, active=True)
+    replacement = recorder._stream
+    for _ in range(4):
+        now += 1
+        replacement.kwargs["callback"](np.ones((2, 1)), 2, None, None)
+    now += 4
+    assert recorder._recover_idle_stream(replacement, active=True)
+    assert recorder._stream is backend.streams[2]
     recorder.close()
 
 
