@@ -17,20 +17,11 @@ flowchart LR
     HotkeyStart["Start hotkey"] --> HotkeyFilter["Suppress chord repeats and release"]
     HotkeyFilter --> AppStart["MurmurApp._on_recording_start"]
     AppStart --> StartAllowed{"Startup still allowed?"}
-    StartAllowed -->|yes| InputCheck{"Closed or missing saved input<br/>and Windows input count increased?"}
-    InputCheck -->|yes| Rescan["Refresh input list"]
-    Rescan --> InputResolver["Resolve preferred or default microphone"]
-    InputCheck -->|no| InputResolver
+    StartAllowed -->|yes| InputResolver["Resolve preferred or default microphone"]
     StartAllowed -->|no| PendingDiscard["Close any opened stream,<br/>cancel workers and restore playback"]
     InputResolver --> Recorder["AudioRecorder starts capture"]
-    Refresh["Settings Refresh or stopped input"] --> DeferredRefresh["Refresh PortAudio after stream closes"]
+    Refresh["Settings Refresh, stalled input or reconnect"] --> DeferredRefresh["Refresh PortAudio after stream closes"]
     DeferredRefresh --> InputResolver
-    Idle["Keep microphone ready"] --> Monitor{"Disconnected or no blocks for 3 s?"}
-    Monitor -->|yes| Reopen["Refresh and reopen in background"]
-    Reopen -->|blocks arrive| Idle
-    Idle -->|fallback idle and Windows input count increases| Reopen
-    Reopen -->|open fails or no first block| OnDemand["Open on next hotkey"]
-    OnDemand --> InputCheck
     Recorder --> CaptureCommit{"Commit capture before cancellation?"}
     CaptureCommit -->|yes| OverlayRecording["Show timer and loudness bars"]
     OverlayRecording --> LiveWorker["Start live transcription worker"]
@@ -145,47 +136,18 @@ records from the running stream, trimming the first block to the activation
 time when the driver reports timestamps. Stop keeps a healthy stream open; Exit
 closes it before model teardown.
 
-With **Keep microphone ready**, the background monitor checks about every
-300 ms. It refreshes and reopens a disconnected idle stream or one that has
-delivered no blocks for three seconds, even if the driver reports it as active.
-Murmur tries one background reopen. If it fails or the replacement stalls
-again before delivering blocks for three seconds, Murmur opens on demand.
-Once input lasts three seconds or a dictation captures audio, the monitor
-can recover from a later stall. The hotkey also checks for stale
-input in case it arrives before the next monitor check. It can wait for a
-driver reset in progress, but background recovery releases the recording lock
-before waiting for audio.
+A disconnect or three seconds without audio blocks triggers recovery. Silence
+counts as audio. With **Keep microphone ready**, Murmur tries once to reopen
+a failed idle stream in the background, then falls back to opening on demand.
+During recording, Murmur stops and finalizes the audio already captured.
+A failed status check follows the same path. An empty recording also triggers
+a device refresh.
 
-When the selected device is missing, the idle fallback monitor compares the
-live Windows input count with the count at PortAudio initialization. An increase
-triggers a background refresh and the usual name and host API match. An
-unrelated input cannot replace the saved preference. A recording that starts
-during the check keeps its input until stop.
-
-After a mid-recording disconnect, the stream closes and there is no idle
-monitor. Before opening a stream or reusing a fallback for a missing saved
-input, Murmur also checks for an increased Windows input count. This lets
-the first hotkey refresh the list before choosing a microphone if the device
-returned while the stream was closed or between monitor checks. A healthy
-ready stream on the selected microphone skips this check.
-
-During recording, three seconds without a block entering the recording buffer
-triggers the same recovery as a disconnect. Silent samples count as progress.
-Stopping with an empty buffer also requests a refresh before the next recording.
-
-At stream start, the shared input resolver tries the saved microphone, then the
-current Windows default if the preferred input is missing or cannot open. It
-keeps the saved preference during fallback. A device choice made during a
-recording applies to the next recording. If the stream stops unexpectedly,
-Murmur ends capture and attempts to finalize audio already in the full buffer.
-It then refreshes PortAudio's device list. Settings Refresh also refreshes the
-backend, but waits for an active stream to close before doing so. An idle
-ready stream closes on Refresh and reopens at the next recording.
-Stream status queries share the backend lock with stream closure and refresh.
-A failed status query ends capture through the same audio-preserving error path
-as an unexpected stream stop. Capture-error and duration-limit callbacks are
-bound to the session that registered them, so a delayed error cannot finalize
-a newer recording.
+Murmur tries the saved microphone first, then the Windows default. It keeps
+the saved preference and retries a returning microphone while idle or before
+the next recording. Device changes and manual refreshes wait until recording
+ends. Capture errors and duration limits apply only to the session that
+registered them.
 
 Input overflow is handled separately from a stopped stream. The callback latches
 an `input_overflowed` flag for the current recording and continues storing and

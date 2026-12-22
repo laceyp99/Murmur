@@ -83,22 +83,15 @@ change it.
 On CPU-only builds, **Transcription > Device** shows only `cpu` and is disabled.
 Resetting the tab or saving other settings preserves the saved device preference.
 
-**Microphone** offers System default and the available input devices. Refresh
-reinitializes the audio backend and updates the list after plugging in a device.
-If a recording is active, the refresh waits until its stream closes. Under the
-menu, Settings shows the microphone currently in use, or the one that would be
-tried next when no stream is open. If the preferred microphone is missing or
-fails to open, Murmur tries the current Windows default and keeps the saved
-preference. With **Keep microphone ready** on, Murmur checks for new Windows
-inputs while the preferred microphone is missing and the fallback is idle.
-When the input count increases, Murmur refreshes the list and retries the
-saved microphone. It waits for any recording to finish first. If the microphone
-disconnects during dictation and you reconnect it before the next recording,
-the first hotkey can take a moment to refresh the input list. If the count
-stays the same, or the device still shows as unavailable, click Refresh. An
-unexpected stream stop also queues a backend refresh after capture closes.
-If neither input can open, Murmur reports an error and the hotkey remains usable
-for another attempt after the input problem is fixed.
+**Microphone** lets you choose the Windows default or a specific input.
+**Using** shows the active microphone. **Will use** shows which one Murmur
+will try next. If your preferred microphone is unavailable, Murmur tries the
+Windows default and keeps your preference.
+
+Murmur retries a reconnected microphone before the next recording, or while
+idle with **Keep microphone ready** on. The first recording after reconnecting
+may take a moment to start. If you still see **(fallback)**
+or **(unavailable)**, click **Refresh**. Changes wait until recording ends.
 
 **Test microphone** checks the selected input before you save it. The line
 under the meter names the device being tested and says when Murmur fell back
@@ -110,15 +103,11 @@ button stays unavailable until capture finishes. Test audio only moves the
 meter; Murmur does not transcribe, save, or send it, and it does not count
 toward statistics or touch the clipboard.
 
-**Keep microphone ready** is off by default. Turn it on if the opening words get
-cut off when you speak right after the hotkey. Murmur then keeps the microphone
-open while it runs, so the Windows microphone indicator stays on. Idle audio is
-discarded and never reaches VAD, transcription, or training-data logging. If
-the microphone does not start within three seconds at launch, Murmur falls back
-to opening it on each hotkey press. Refresh closes the idle stream until the
-next recording. A disconnect triggers one background reopen. A microphone test pauses
-the idle stream and reopens it when the test ends. A new microphone choice
-takes effect at the next hotkey press.
+**Keep microphone ready** is off by default. Turn it on if your first words
+get cut off. The Windows microphone indicator stays on, but Murmur discards
+idle audio without transcribing or saving it. If the microphone stalls or
+disconnects while idle, Murmur tries to reopen it in the background. If that
+fails, it tries again on the next hotkey press.
 
 ## Dictation shortcut
 
@@ -276,11 +265,9 @@ training data are independent. Turning on one leaves the other unchanged.
 
 Choose **Open Logs Folder** to find `%APPDATA%\murmur\logs\murmur.log`.
 
-For microphone problems, look for `Idle microphone callbacks stalled`,
+For microphone problems, search for `Idle microphone callbacks stalled`,
 `Microphone capture stalled`, or `Empty capture`. Debug details show whether
-Murmur opened or reused the stream. For an empty recording, a positive
-`Fully trimmed blocks` count means audio arrived but its timestamps placed it
-before the hotkey press. A zero count means no blocks reached that filter.
+Murmur opened the selected input, used a fallback, or reused an open stream.
 
 Murmur keeps the current file and up to four backups of about 1 MB each.
 Older logs expire by size, so they can remain indefinitely on a quiet system.

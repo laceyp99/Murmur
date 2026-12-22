@@ -11,7 +11,7 @@ Release versions are declared in `pyproject.toml`.
 
 ### Fixed
 
-- With **Keep microphone ready** enabled, Murmur now refreshes a stalled or disconnected microphone in the background and retries a missing preferred microphone when Windows detects an additional input. If input stops during dictation, Murmur tries to transcribe the audio it already captured.
+- Murmur now recovers from microphone stalls, retries a reconnected microphone, and transcribes audio captured before a disconnect.
 
 ## [0.2.17] - 2026-12-20
 
