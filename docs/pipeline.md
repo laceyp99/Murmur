@@ -17,7 +17,10 @@ flowchart LR
     HotkeyStart["Start hotkey"] --> HotkeyFilter["Suppress chord repeats and release"]
     HotkeyFilter --> AppStart["MurmurApp._on_recording_start"]
     AppStart --> StartAllowed{"Startup still allowed?"}
-    StartAllowed -->|yes| InputResolver["Resolve preferred or default microphone"]
+    StartAllowed -->|yes| InputCheck{"Closed or missing saved input<br/>and Windows input count increased?"}
+    InputCheck -->|yes| Rescan["Refresh input list"]
+    Rescan --> InputResolver["Resolve preferred or default microphone"]
+    InputCheck -->|no| InputResolver
     StartAllowed -->|no| PendingDiscard["Close any opened stream,<br/>cancel workers and restore playback"]
     InputResolver --> Recorder["AudioRecorder starts capture"]
     Refresh["Settings Refresh or stopped input"] --> DeferredRefresh["Refresh PortAudio after stream closes"]
@@ -27,7 +30,7 @@ flowchart LR
     Reopen -->|blocks arrive| Idle
     Idle -->|fallback idle and Windows input count increases| Reopen
     Reopen -->|open fails or no first block| OnDemand["Open on next hotkey"]
-    OnDemand --> InputResolver
+    OnDemand --> InputCheck
     Recorder --> CaptureCommit{"Commit capture before cancellation?"}
     CaptureCommit -->|yes| OverlayRecording["Show timer and loudness bars"]
     OverlayRecording --> LiveWorker["Start live transcription worker"]
@@ -158,6 +161,13 @@ live Windows input count with the count at PortAudio initialization. An increase
 triggers a background refresh and the usual name and host API match. An
 unrelated input cannot replace the saved preference. A recording that starts
 during the check keeps its input until stop.
+
+After a mid-recording disconnect, the stream closes and there is no idle
+monitor. Before opening a stream or reusing a fallback for a missing saved
+input, Murmur also checks for an increased Windows input count. This lets
+the first hotkey refresh the list before choosing a microphone if the device
+returned while the stream was closed or between monitor checks. A healthy
+ready stream on the selected microphone skips this check.
 
 During recording, three seconds without a block entering the recording buffer
 triggers the same recovery as a disconnect. Silent samples count as progress.

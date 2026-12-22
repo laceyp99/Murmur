@@ -92,7 +92,9 @@ fails to open, Murmur tries the current Windows default and keeps the saved
 preference. With **Keep microphone ready** on, Murmur checks for new Windows
 inputs while the preferred microphone is missing and the fallback is idle.
 When the input count increases, Murmur refreshes the list and retries the
-saved microphone. It waits for any recording to finish first. If the count
+saved microphone. It waits for any recording to finish first. If the microphone
+disconnects during dictation and you reconnect it before the next recording,
+the first hotkey can take a moment to refresh the input list. If the count
 stays the same, or the device still shows as unavailable, click Refresh. An
 unexpected stream stop also queues a backend refresh after capture closes.
 If neither input can open, Murmur reports an error and the hotkey remains usable

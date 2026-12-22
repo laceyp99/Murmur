@@ -159,6 +159,17 @@ class AudioRecorder:
 
     def _reuse_ready_stream(self) -> bool:
         with input_backend.lock:
+            # After capture failure there is no idle watcher. The hotkey can
+            # also beat the fallback watcher's next device check.
+            if (
+                (self._stream is None or self._preferred_missing())
+                and self.config.get("microphone", None)
+                and input_backend.input_added()
+            ):
+                diagnostics.debug(
+                    "Input added. Refreshing before microphone selection."
+                )
+                input_backend.mark_stale()
             if self._stream is None:
                 return False
             gap = time.monotonic() - self._last_callback
@@ -426,6 +437,12 @@ class AudioRecorder:
                 self._report_readiness_failure()
             return True
 
+    def _preferred_missing(self) -> bool:
+        return (
+            self._selection is not None
+            and self._selection.reason == "preferred_missing"
+        )
+
     def _watch_stream(self, stream: InputStream) -> None:
         """Recover idle input or finalize a recording when capture stops."""
         while True:
@@ -444,10 +461,7 @@ class AudioRecorder:
                     )
                     active = False
                 refresh_idle = input_backend.refresh_pending
-                missing = (
-                    self._selection is not None
-                    and self._selection.reason == "preferred_missing"
-                )
+                missing = self._preferred_missing()
             if not recording:
                 # Probe outside the locks. The hotkey must not wait on Windows
                 # enumeration, and the device resolver still decides what opens.

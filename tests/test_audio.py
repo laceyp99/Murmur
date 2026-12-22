@@ -266,10 +266,8 @@ def test_ready_stream_invalidated_before_next_session(monkeypatch, change):
     recorder.close()
 
 
-@pytest.mark.parametrize("returning_name", ["Focusrite", "Other"])
-def test_idle_fallback_rechecks_saved_input_on_windows_arrival(
-    monkeypatch, isolated_input_backend, returning_name
-):
+@pytest.fixture
+def windows_inputs(monkeypatch, isolated_input_backend):
     recorder, backend = make_ready_recorder(monkeypatch)
     recorder.config._values["microphone"] = {
         "name": "Focusrite",
@@ -285,14 +283,47 @@ def test_idle_fallback_rechecks_saved_input_on_windows_arrival(
     )
     isolated_input_backend.request_refresh()
     monkeypatch.setattr(threading.Thread, "start", lambda self: None)
+    return recorder, live_devices
+
+
+@pytest.mark.parametrize("start_on_fallback", [False, True])
+def test_first_hotkey_after_reconnect_uses_returned_input(
+    windows_inputs, isolated_input_backend, start_on_fallback
+):
+    recorder, devices = windows_inputs
+    preferred = {"name": "Focusrite", "hostapi": 0, "max_input_channels": 1}
+    if start_on_fallback:
+        assert recorder.prepare()
+        assert input_status.get_status().active.reason == "preferred_missing"
+    else:
+        devices.append(preferred)
+        isolated_input_backend.request_refresh()
+        recorder.start_recording()
+        assert recorder._stream.kwargs["device"] == 1
+        devices.remove(preferred)
+        recorder._report_capture_error("Microphone disconnected or stopped")
+        assert len(recorder.stop_recording().audio) == 2
+        assert recorder._stream is None
+
+    devices.append(preferred)
+    recorder.start_recording()
+    assert recorder._stream.kwargs["device"] == 1
+    assert input_status.get_status().active.reason == "preferred"
+    recorder.close()
+
+
+@pytest.mark.parametrize("returning_name", ["Focusrite", "Other"])
+def test_idle_fallback_rechecks_saved_input_on_windows_arrival(
+    monkeypatch, isolated_input_backend, windows_inputs, returning_name
+):
+    recorder, live_devices = windows_inputs
     assert recorder.prepare()
     fallback = recorder._stream
     assert input_status.get_status().active.reason == "preferred_missing"
     assert not isolated_input_backend.input_added()
-    live_devices.append({"name": returning_name, "hostapi": 0, "max_input_channels": 1})
-
     # A hotkey that wins the race keeps its current input until stop.
     recorder.start_recording()
+    live_devices.append({"name": returning_name, "hostapi": 0, "max_input_channels": 1})
     assert not recorder._recover_idle_stream(fallback, active=True, input_added=True)
     fallback.kwargs["callback"](np.ones((2, 1)), 2, None, None)
     assert len(recorder.stop_recording().audio) == 2
