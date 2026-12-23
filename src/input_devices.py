@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import contextlib
+import ctypes
+import sys
 import threading
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -70,6 +72,14 @@ class InputStatusStore:
 input_status = InputStatusStore()
 
 
+def windows_input_count() -> int | None:
+    """Read live Windows input availability independently of PortAudio's cache."""
+    if sys.platform == "win32":
+        with contextlib.suppress(OSError, AttributeError):
+            return int(ctypes.windll.winmm.waveInGetNumDevs())
+    return None
+
+
 class InputBackendState:
     """Refresh PortAudio only after all Murmur input streams have closed."""
 
@@ -80,6 +90,15 @@ class InputBackendState:
         self._refresh_pending = False
         self._needs_initialize = False
         self.generation = 0
+        self._input_count = windows_input_count()
+
+    def input_added(self) -> bool:
+        """Use a count increase only as a hint to re-run exact device selection."""
+        previous = self._input_count
+        if previous is None:
+            return False
+        current = windows_input_count()
+        return current is not None and current > previous
 
     def stream_opened(self) -> None:
         with self.lock:
@@ -122,7 +141,9 @@ class InputBackendState:
         if not self._needs_initialize:
             terminate()
             self._needs_initialize = True
+        input_count = windows_input_count()
         initialize()
+        self._input_count = input_count
         self._needs_initialize = False
         self._refresh_pending = False
         self.generation += 1

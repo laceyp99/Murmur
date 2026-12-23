@@ -83,17 +83,15 @@ change it.
 On CPU-only builds, **Transcription > Device** shows only `cpu` and is disabled.
 Resetting the tab or saving other settings preserves the saved device preference.
 
-**Microphone** offers System default and the available input devices. Refresh
-reinitializes the audio backend and updates the list after plugging in a device.
-If a recording is active, the refresh waits until its stream closes. Under the
-menu, Settings shows the microphone currently in use, or the one that would be
-tried next when no stream is open. If the preferred microphone is missing or
-fails to open, Murmur tries the current Windows default and keeps the saved
-preference. Reconnecting the preferred microphone does not interrupt a recording;
-click Refresh after reconnecting, then try it at the next stream start. An
-unexpected stream stop also queues a backend refresh after capture closes.
-If neither input can open, Murmur reports an error and the hotkey remains usable
-for another attempt after the input problem is fixed.
+**Microphone** lets you choose the Windows default or a specific input.
+**Using** shows the active microphone. **Will use** shows which one Murmur
+will try next. If your preferred microphone is unavailable, Murmur tries the
+Windows default and keeps your preference.
+
+Murmur retries a reconnected microphone before the next recording, or while
+idle with **Keep microphone ready** on. The first recording after reconnecting
+may take a moment to start. If you still see **(fallback)**
+or **(unavailable)**, click **Refresh**. Changes wait until recording ends.
 
 **Test microphone** checks the selected input before you save it. The line
 under the meter names the device being tested and says when Murmur fell back
@@ -105,15 +103,11 @@ button stays unavailable until capture finishes. Test audio only moves the
 meter; Murmur does not transcribe, save, or send it, and it does not count
 toward statistics or touch the clipboard.
 
-**Keep microphone ready** is off by default. Turn it on if the opening words get
-cut off when you speak right after the hotkey. Murmur then keeps the microphone
-open while it runs, so the Windows microphone indicator stays on. Idle audio is
-discarded and never reaches VAD, transcription, or training-data logging. If
-the microphone does not start within three seconds at launch, Murmur falls back
-to opening it on each hotkey press. Refresh or an unplugged microphone closes
-the idle stream, and the next recording reopens it. A microphone test pauses
-the idle stream and reopens it when the test ends. A new microphone choice
-takes effect at the next hotkey press.
+**Keep microphone ready** is off by default. Turn it on if your first words
+get cut off. The Windows microphone indicator stays on, but Murmur discards
+idle audio without transcribing or saving it. If the microphone stalls or
+disconnects while idle, Murmur tries to reopen it in the background. If that
+fails, it tries again on the next hotkey press.
 
 ## Dictation shortcut
 
@@ -270,6 +264,11 @@ and raw exception messages, even with debug details enabled. Diagnostics and
 training data are independent. Turning on one leaves the other unchanged.
 
 Choose **Open Logs Folder** to find `%APPDATA%\murmur\logs\murmur.log`.
+
+For microphone problems, search for `Idle microphone callbacks stalled`,
+`Microphone capture stalled`, or `Empty capture`. Debug details show whether
+Murmur opened the selected input, used a fallback, or reused an open stream.
+
 Murmur keeps the current file and up to four backups of about 1 MB each.
 Older logs expire by size, so they can remain indefinitely on a quiet system.
 To stop collection and remove existing files, turn off diagnostic logging,

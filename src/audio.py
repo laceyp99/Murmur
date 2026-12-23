@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from sounddevice import CallbackFlags, InputStream
 
 DEFAULT_MAX_RECORDING_DURATION = 300
+_STALL_SECONDS = 3.0  # About 30 missing 100 ms blocks, even in silence.
 
 _T = TypeVar("_T")
 
@@ -92,6 +93,10 @@ class AudioRecorder:
         self._lifecycle_lock = threading.RLock()
         self._closed = False
         self._first_callback = threading.Event()
+        self._last_callback = 0.0
+        self._recovery_started: float | None = None
+        self._last_progress = 0.0
+        self._trimmed_blocks = 0
         self._selection = None
         self._activation_time = None
         self._prepare_timeout = 3.0
@@ -154,11 +159,30 @@ class AudioRecorder:
 
     def _reuse_ready_stream(self) -> bool:
         with input_backend.lock:
+            # After capture failure there is no idle watcher. The hotkey can
+            # also beat the fallback watcher's next device check.
+            if (
+                (self._stream is None or self._preferred_missing())
+                and self.config.get("microphone", None)
+                and input_backend.input_added()
+            ):
+                diagnostics.debug(
+                    "Input added. Refreshing before microphone selection."
+                )
+                input_backend.mark_stale()
             if self._stream is None:
                 return False
+            gap = time.monotonic() - self._last_callback
+            if gap >= _STALL_SECONDS:
+                diagnostics.warning(
+                    "Idle microphone callbacks stalled. Refreshing input.",
+                    elapsed_s=gap,
+                )
+                input_backend.mark_stale()
             try:
                 valid = (
                     self._keep_ready()
+                    and self._first_callback.is_set()
                     and not input_backend.refresh_pending
                     and self._stream.active
                     and self._selection
@@ -276,18 +300,22 @@ class AudioRecorder:
                 return
 
             self._activation_time = None
+            self._recovery_started = None
             if reusable and not preparing and self._stream is not None:
                 with contextlib.suppress(Exception):
                     self._activation_time = float(self._stream.time)
             self._recording = not preparing
             self._audio_data = []
             self._recording_start = time.time()
+            self._last_progress = time.monotonic()
+            self._trimmed_blocks = 0
             self._block_callback_failed = False
             self._recording_limit_reached = False
             self._capture_error_reported = False
             self._input_overflowed = False
 
         if reusable:
+            diagnostics.debug("Reusing ready microphone stream.")
             return
         self._first_callback.clear()
 
@@ -311,6 +339,7 @@ class AudioRecorder:
                     time_info: _CallbackTime | None,
                     status: CallbackFlags | None,
                 ) -> None:
+                    self._last_callback = time.monotonic()
                     self._first_callback.set()
                     with state.lock:
                         if not state.ready:
@@ -338,6 +367,13 @@ class AudioRecorder:
                 )
                 input_backend.stream_opened()
                 self._stream = stream
+                self._last_progress = time.monotonic()
+                if not self._first_callback.is_set():
+                    self._last_callback = self._last_progress
+                if selection.reason in ("preferred", "system_default"):
+                    diagnostics.debug("Opened selected microphone stream.")
+                else:
+                    diagnostics.debug("Opened fallback microphone stream.")
                 self._selection = selection
                 input_status.set_active(selection)
                 with callback_state.lock:
@@ -353,8 +389,62 @@ class AudioRecorder:
             input_status.set_error(f"Could not open a microphone: {exc}")
             raise
 
+    def _recover_idle_stream(
+        self, stream: InputStream, *, active: bool, input_added: bool = False
+    ) -> bool:
+        """Retire a failed idle stream unless the hotkey won the race."""
+        with self._lifecycle_lock, input_backend.lock:
+            if self._closed or self._stream is not stream:
+                return True
+            with self._lock:
+                # The duration limit can stop capture before finalization takes the buffer.
+                if self._recording or self._audio_data:
+                    return False
+            gap = time.monotonic() - self._last_callback
+            manual = input_backend.refresh_pending
+            if active and not manual and not input_added and gap < _STALL_SECONDS:
+                return False
+            # One startup block followed by another stall is not a healthy retry.
+            short_lived = (
+                self._recovery_started is not None
+                and self._last_callback - self._recovery_started < _STALL_SECONDS
+            )
+            received_audio = self._first_callback.is_set()
+            try:
+                if not manual:
+                    if input_added:
+                        diagnostics.debug("Input added. Retrying preferred microphone.")
+                    else:
+                        diagnostics.warning(
+                            "Idle microphone callbacks stalled. Refreshing input.",
+                            elapsed_s=gap,
+                        )
+                    input_backend.mark_stale()
+                self._release_stream()
+                if manual or self._closed or not self._keep_ready():
+                    return True
+                if not input_added and (not received_audio or short_lived):
+                    self._report_readiness_failure()
+                    return True
+                # Let the new watcher check for callbacks. Waiting here would
+                # block the hotkey for the entire readiness timeout.
+                self._start_recording(preparing=True)
+                self._recovery_started = time.monotonic()
+            except Exception as exc:
+                diagnostics.debug(
+                    "Background microphone recovery failed.", exception=exc
+                )
+                self._report_readiness_failure()
+            return True
+
+    def _preferred_missing(self) -> bool:
+        return (
+            self._selection is not None
+            and self._selection.reason == "preferred_missing"
+        )
+
     def _watch_stream(self, stream: InputStream) -> None:
-        """Notice a stream that PortAudio stops before the user stops recording."""
+        """Recover idle input or finalize a recording when capture stops."""
         while True:
             time.sleep(0.3)
             # PortAudio status queries must not overlap close or reinitialize.
@@ -370,16 +460,33 @@ class AudioRecorder:
                         "Could not check microphone activity.", exception=exc
                     )
                     active = False
-                refresh_idle = not recording and input_backend.refresh_pending
-            if not recording and (not active or refresh_idle):
-                with self._lifecycle_lock, input_backend.lock:
-                    with self._lock:
-                        if self._stream is not stream or self._recording:
-                            continue
-                    if not active:
-                        input_backend.mark_stale()
-                    with contextlib.suppress(Exception):
-                        self._release_stream()
+                refresh_idle = input_backend.refresh_pending
+                missing = self._preferred_missing()
+            if not recording:
+                # Probe outside the locks. The hotkey must not wait on Windows
+                # enumeration, and the device resolver still decides what opens.
+                input_added = (
+                    missing and self._keep_ready() and input_backend.input_added()
+                )
+                if (
+                    not active
+                    or refresh_idle
+                    or input_added
+                    or time.monotonic() - self._last_callback >= _STALL_SECONDS
+                ) and self._recover_idle_stream(
+                    stream, active=active, input_added=input_added
+                ):
+                    return
+                continue
+            if (
+                active
+                and recording
+                and self._report_capture_error(
+                    "Microphone stopped delivering audio",
+                    stream=stream,
+                    only_if_stalled=True,
+                )
+            ):
                 return
             if not active:
                 self._report_capture_error(
@@ -388,8 +495,12 @@ class AudioRecorder:
                 return
 
     def _report_capture_error(
-        self, message: str, *, stream: InputStream | None = None
-    ) -> None:
+        self,
+        message: str,
+        *,
+        stream: InputStream | None = None,
+        only_if_stalled: bool = False,
+    ) -> bool:
         with input_backend.lock:
             with self._lock:
                 if (
@@ -397,13 +508,23 @@ class AudioRecorder:
                     or not self._recording
                     or (stream is not None and self._stream is not stream)
                 ):
-                    return
+                    return False
+                if only_if_stalled:
+                    gap = time.monotonic() - self._last_progress
+                    if gap < _STALL_SECONDS:
+                        return False
+                    diagnostics.warning(
+                        "Microphone capture stalled. Fully trimmed blocks:",
+                        count=self._trimmed_blocks,
+                        elapsed_s=gap,
+                    )
                 self._capture_error_reported = True
                 callback = self._on_capture_error
             input_status.set_error(message)
             input_backend.mark_stale()
         if callback is not None:
             callback(message)
+        return True
 
     def _rollback_failed_start(self, stream: InputStream | None) -> None:
         """Close a partly opened stream and clear recording state."""
@@ -437,10 +558,17 @@ class AudioRecorder:
         with self._lock:
             if not self._recording and not self._audio_data:
                 return None
+            empty = not self._audio_data
+            trimmed = self._trimmed_blocks
             self._recording = False
 
         refresh_failed = False
         with input_backend.lock:
+            if empty and not self._capture_error_reported:
+                diagnostics.warning(
+                    "Empty capture. Fully trimmed blocks:", count=trimmed
+                )
+                input_backend.mark_stale()
             keep = False
             if self._keep_ready() and not self._capture_error_reported:
                 with contextlib.suppress(Exception):
@@ -541,6 +669,7 @@ class AudioRecorder:
                 except (AttributeError, TypeError, ValueError):
                     pass
                 if not len(indata):
+                    self._trimmed_blocks += 1
                     return
 
             if status and status.input_overflow:
@@ -560,6 +689,7 @@ class AudioRecorder:
                 samples_to_append = min(indata.shape[0], available_samples)
                 audio_block = indata[:samples_to_append].copy()
                 self._audio_data.append(audio_block)
+                self._last_progress = time.monotonic()
 
                 reached_limit = (
                     max_samples is not None

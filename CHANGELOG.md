@@ -7,6 +7,12 @@ Release versions are declared in `pyproject.toml`.
 
 ## [Unreleased]
 
+## [0.2.18] - 2026-12-22
+
+### Fixed
+
+- Murmur now recovers from microphone stalls, retries a reconnected microphone, and transcribes audio captured before a disconnect.
+
 ## [0.2.17] - 2026-12-20
 
 ### Added
