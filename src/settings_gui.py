@@ -34,7 +34,7 @@ from .input_devices import (
     list_input_devices,
     resolve_input_device,
 )
-from .llm_postprocess import check_ollama_connection
+from .llm_postprocess import OllamaClient, check_ollama_connection
 from .logger import get_logger
 from .microphone_test import (
     METER_FLOOR_DBFS,
@@ -526,6 +526,17 @@ def _microphone_test_text(
         return text
     wanted = preference["name"] if preference else "the selected microphone"
     return f"{text}, fallback. Couldn't use {wanted}."
+
+
+def _ollama_model_warning(model_name: str, models: dict[str, bool]) -> str:
+    """Explain why the chosen model can't be used, or return an empty string."""
+    name = model_name.strip()
+    usable = models.get(name)
+    if not name or usable:
+        return ""
+    if usable is None:
+        return f"{name} isn't in the list. Pick an installed model."
+    return f"{name} can't generate text, so it can't clean up dictation."
 
 
 class _WindowIcon(TypedDict):
@@ -1033,12 +1044,7 @@ class SettingsWindow:
             "Ollama endpoint",
             self.ollama_endpoint_var,
         )
-        self._add_text_row(
-            cleanup,
-            2,
-            "Ollama model",
-            self.ollama_model_name_var,
-        )
+        self._add_ollama_model_row(cleanup, 2)
         self._add_number_row(cleanup, 3, SETTINGS_BY_KEY["ollama_timeout_seconds"])
         self._add_switch(
             cleanup,
@@ -1054,6 +1060,8 @@ class SettingsWindow:
         self._ollama_test_button.grid(
             row=5, column=0, sticky="w", padx=16, pady=(8, 10)
         )
+        if self.config.ollama_enabled:
+            self._refresh_ollama_models()
 
         privacy = tab_contents["Data Privacy"]
         self._add_switch(
@@ -1446,6 +1454,111 @@ class SettingsWindow:
                 text_color=("gray35", "gray70"),
                 wraplength=520,
             ).grid(row=1, column=1, sticky="ew", padx=(16, 0), pady=(4, 0))
+
+    def _add_ollama_model_row(self, parent: ctk.CTkScrollableFrame, row: int) -> None:
+        frame = ctk.CTkFrame(parent, fg_color="transparent")
+        frame.grid(row=row, column=0, sticky="ew", padx=16, pady=10)
+        frame.grid_columnconfigure(1, weight=1)
+        ctk.CTkLabel(frame, text="Ollama model", anchor="w").grid(
+            row=0, column=0, sticky="w"
+        )
+        self._ollama_model_menu = _CenteredOptionMenu(
+            frame, variable=self.ollama_model_name_var, values=[]
+        )
+        self._ollama_model_menu.grid(row=0, column=1, sticky="ew", padx=(16, 0))
+        self._ollama_refresh_button = ctk.CTkButton(
+            frame, text="Refresh", width=90, command=self._refresh_ollama_models
+        )
+        self._ollama_refresh_button.grid(row=0, column=2, padx=(8, 0))
+        self._ollama_model_status_label = ctk.CTkLabel(
+            frame, text="", anchor="w", justify="left", wraplength=480
+        )
+        self._ollama_model_status_label.grid(
+            row=1, column=1, columnspan=2, sticky="ew", padx=(16, 0), pady=(4, 0)
+        )
+        self._ollama_models_endpoint: str | None = None
+        self._on_ollama_endpoint_changed()
+        self.ollama_model_name_var.trace_add("write", self._update_ollama_model_status)
+        self.ollama_endpoint_var.trace_add("write", self._on_ollama_endpoint_changed)
+
+    def _show_ollama_model_status(self, text: str, warning: bool = False) -> None:
+        self._ollama_model_status_label.configure(
+            text=text, text_color=_NOTICE_ACCENT if warning else ("gray35", "gray70")
+        )
+        if text:
+            self._ollama_model_status_label.grid()
+        else:
+            self._ollama_model_status_label.grid_remove()
+
+    def _set_ollama_refresh_busy(self, busy: bool) -> None:
+        self._ollama_refresh_button.configure(
+            state="disabled" if busy else "normal",
+            text="Loading…" if busy else "Refresh",
+        )
+
+    def _reset_ollama_models(
+        self, endpoint: str | None, load: queue.SimpleQueue | None
+    ) -> None:
+        """Empty the list and abandon any load other than the given one."""
+        self._ollama_models: dict[str, bool] | None = None
+        self._ollama_models_endpoint = endpoint
+        self._ollama_models_load = load
+        self._ollama_model_menu.configure(values=[])
+        self._set_ollama_refresh_busy(load is not None)
+
+    def _on_ollama_endpoint_changed(self, *_args: str) -> None:
+        # Reset This Tab can write the same endpoint, whose list is still valid.
+        if self.ollama_endpoint_var.get() != self._ollama_models_endpoint:
+            self._reset_ollama_models(endpoint=None, load=None)
+            self._show_ollama_model_status("Click Refresh to list installed models.")
+
+    def _update_ollama_model_status(self, *_args: str) -> None:
+        if self._ollama_models is not None:
+            self._show_ollama_model_status(
+                _ollama_model_warning(
+                    self.ollama_model_name_var.get(), self._ollama_models
+                ),
+                warning=True,
+            )
+
+    def _refresh_ollama_models(self) -> None:
+        endpoint = self.ollama_endpoint_var.get()
+        timeout = self._ollama_timeout()
+        results: queue.SimpleQueue[dict[str, bool] | None] = queue.SimpleQueue()
+        self._reset_ollama_models(endpoint, load=results)
+        self._show_ollama_model_status("")
+
+        # Runs off the UI thread, so it must not hold the window or its variables.
+        def load() -> None:
+            try:
+                client = OllamaClient(endpoint.strip(), model_name="", timeout=timeout)
+                results.put(client.installed_models())
+            except Exception as exc:
+                diagnostics.warning("Ollama model list unavailable.", exception=exc)
+                results.put(None)
+
+        def poll() -> None:
+            if self._closed or self._ollama_models_load is not results:
+                return
+            try:
+                models = results.get_nowait()
+            except queue.Empty:
+                self.root.after(100, poll)
+                return
+            self._set_ollama_refresh_busy(False)
+            if models is None:
+                self._show_ollama_model_status(
+                    "Couldn't load models. Check the Ollama endpoint.", warning=True
+                )
+                return
+            self._ollama_models = models
+            self._ollama_model_menu.configure(
+                values=sorted(name for name, usable in models.items() if usable)
+            )
+            self._update_ollama_model_status()
+
+        threading.Thread(target=load, daemon=True).start()
+        self.root.after(100, poll)
 
     def _add_device_row(self, parent: ctk.CTkScrollableFrame, row: int) -> None:
         import torch
@@ -1973,17 +2086,18 @@ class SettingsWindow:
         with contextlib.suppress(tk.TclError):
             self.root.after(100, self._poll_ollama_connection_test_result)
 
-    def _test_ollama_connection(self) -> None:
-        timeout_setting = SETTINGS_BY_KEY["ollama_timeout_seconds"]
+    def _ollama_timeout(self) -> float:
+        """Return the timeout being edited, or the default while it is invalid."""
+        setting = SETTINGS_BY_KEY["ollama_timeout_seconds"]
         try:
-            timeout_var = self.numeric_vars["ollama_timeout_seconds"]
-            configured_timeout = parse_numeric_text(
-                timeout_var.get(),
-                timeout_setting,
+            return parse_numeric_text(
+                self.numeric_vars["ollama_timeout_seconds"].get(), setting
             )
         except (KeyError, NumericSettingError):
-            configured_timeout = timeout_setting.default
+            return setting.default
 
+    def _test_ollama_connection(self) -> None:
+        configured_timeout = self._ollama_timeout()
         endpoint = self.ollama_endpoint_var.get()
         model_name = self.ollama_model_name_var.get()
         self._ollama_test_in_progress = True

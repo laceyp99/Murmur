@@ -15,6 +15,7 @@ from .observations import emit_observation, failure_category
 try:
     import httpx
     from ollama import Client as OllamaPackageClient
+    from ollama import ResponseError
 except ImportError:  # pragma: no cover - exercised indirectly via runtime error path
     OllamaPackageClient = None
 
@@ -308,6 +309,28 @@ class OllamaClient:
 
     def _has_model(self, client: Any) -> bool:
         return self.model_name in self._extract_model_names(client.list())
+
+    def installed_models(self) -> dict[str, bool]:
+        """Map each installed model name to whether it can generate text.
+
+        Embedding, decision, image and speech models lack the "completion"
+        capability. Models whose capabilities the server does not or cannot
+        report get the benefit of the doubt.
+        """
+        models: dict[str, bool] = {}
+        # The package drops the capabilities that /api/tags returns, so ask
+        # for each model.
+        for name in self._extract_model_names(self._client.list()):
+            try:
+                capabilities = self._client.show(name).capabilities
+            except (ResponseError, ValueError) as exc:
+                # One damaged or restricted model must not hide the others. The
+                # package raises ValueError for replies it cannot validate, such
+                # as those without model_info from Ollama 0.14.2 and older.
+                diagnostics.debug("Ollama model details unavailable.", exception=exc)
+                capabilities = None
+            models[name] = not capabilities or "completion" in capabilities
+        return models
 
     def warm(self, keep_alive: str = "10m") -> bool:
         """Load an already-installed model into memory without downloading it."""

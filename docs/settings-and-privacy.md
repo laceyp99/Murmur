@@ -36,6 +36,8 @@ flowchart LR
     MicTest -->|Hotkey starts dictation| Yield["End the test, then record"]
     Yield --> Edit
     Action -->|Test Ollama| AsyncTest["Run endpoint/model check in worker"]
+    Action -->|Refresh Ollama models| ListModels["List models that can generate text in worker"]
+    ListModels --> Result
     AsyncTest --> Result["Poll result on UI thread"]
     Result --> Edit
     Action -->|Save| Validate["Validate language, numeric values, and Ollama fields"]
@@ -64,7 +66,7 @@ flowchart LR
 | General | Hotkey, microphone, keep microphone ready, Windows startup, media pause | Hotkey changes apply immediately while idle. Microphone preference applies at the next recording. Keeping the microphone ready requires restart. Media pause and startup settings apply without a restart. |
 | VAD | Aggressiveness, speech padding, silence-to-stop duration | Applied to the VAD workers created for recordings; the UI requests a restart after changes. |
 | Transcription | Whisper model, device, language, maximum recording duration | Used by startup-created recorder/transcriber components; restart after changes. |
-| LLM Cleanup | Enablement, endpoint, model, timeout, preload, connection test | The final pass is optional; endpoint/model/preload changes require restart according to the UI notice. |
+| LLM Cleanup | Enablement, endpoint, model picker, timeout, preload, connection test | The final pass is optional; endpoint/model/preload changes require restart according to the UI notice. |
 | Data Privacy | Diagnostics, training data and separate delete actions | Diagnostic changes apply on save. Training data settings apply to subsequent finalizations. Deletion is immediate after confirmation. |
 | Statistics | Local collection, refresh, CSV export, delete session history | Collection changes apply to the next session. Existing sessions retain their start-time choice. History is shared across worktrees under the same Windows account. |
 
@@ -108,6 +110,15 @@ get cut off. The Windows microphone indicator stays on, but Murmur discards
 idle audio without transcribing or saving it. If the microphone stalls or
 disconnects while idle, Murmur tries to reopen it in the background. If that
 fails, it tries again on the next hotkey press.
+
+**LLM Cleanup > Ollama model** lists the models installed on your endpoint that
+can generate text. Embedding, decision, image and speech models are left out
+because they can't clean up dictation. The list loads when Settings opens with
+cleanup enabled. Click **Refresh** after you install a model or change the
+endpoint. If the list can't load, your saved model stays selected. A warning
+appears below the picker if that model isn't in the list or can't be used. If
+you typed a name without a tag in an earlier version, such as `mistral`, pick
+`mistral:latest` from the list once.
 
 ## Dictation shortcut
 
