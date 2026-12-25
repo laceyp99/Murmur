@@ -11,7 +11,7 @@ Release versions are declared in `pyproject.toml`.
 
 ### Added
 
-- **Settings > LLM Cleanup** lists the Ollama models installed on your endpoint, so you can pick one instead of typing its exact name. Models that can't generate text, such as embedding and decision models, are left out.
+- **Settings > LLM Cleanup** lists the Ollama models installed on your endpoint, so you pick one instead of typing its exact name. Models that can't generate text, such as embedding and decision models, are left out.
 
 ### Fixed
 

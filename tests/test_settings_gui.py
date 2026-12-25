@@ -1901,6 +1901,9 @@ def ollama_models_window(monkeypatch):
         status=lambda: window._ollama_model_status_label.configure.call_args.kwargs[
             "text"
         ],
+        refresh_state=lambda: window._ollama_refresh_button.configure.call_args.kwargs[
+            "state"
+        ],
     )
 
 
@@ -1916,11 +1919,11 @@ def test_ollama_model_picker_lists_only_usable_models(ollama_models_window):
     ui.finish_load()
 
     assert ui.choices() == ["big:9b", "chat:latest"]
-    assert ui.status() == "2 cleanup models installed."
-    ui.window._ollama_refresh_button.configure.assert_called_with(state="normal")
+    assert ui.status() == ""
+    assert ui.refresh_state() == "normal"
 
 
-def test_ollama_model_picker_keeps_typed_name_when_loading_fails(ollama_models_window):
+def test_ollama_model_picker_keeps_saved_model_when_loading_fails(ollama_models_window):
     ui = ollama_models_window
     ui.installed_models.side_effect = ConnectionError("refused")
 
@@ -1929,7 +1932,7 @@ def test_ollama_model_picker_keeps_typed_name_when_loading_fails(ollama_models_w
 
     assert ui.window.ollama_model_name_var.get() == "chat"
     assert ui.status().startswith("Couldn't load models.")
-    ui.window._ollama_refresh_button.configure.assert_called_with(state="normal")
+    assert ui.refresh_state() == "normal"
 
 
 def test_changing_endpoint_abandons_its_model_list(ollama_models_window):
@@ -1937,9 +1940,10 @@ def test_changing_endpoint_abandons_its_model_list(ollama_models_window):
     ui.installed_models.return_value = {"chat:latest": True}
 
     ui.window._refresh_ollama_models()
+    assert ui.refresh_state() == "disabled"
     ui.window.ollama_endpoint_var.set("http://other-host:11434")
     ui.window._on_ollama_endpoint_changed()
-    ui.window._ollama_refresh_button.configure.assert_called_with(state="normal")
+    assert ui.refresh_state() == "normal"
     ui.finish_load()
 
     assert ui.choices() == []
@@ -1955,25 +1959,21 @@ def test_rewriting_same_endpoint_keeps_model_list(ollama_models_window):
     ui.window._on_ollama_endpoint_changed()
 
     assert ui.choices() == ["chat:latest"]
-    assert ui.status() == "1 cleanup model installed."
+    assert ui.status() == ""
 
 
 @pytest.mark.parametrize(
     ("name", "expected"),
     [
+        ("chat", ""),
+        ("hosted", ""),
+        ("hosted:latest", ""),
         ("missing:7b", "missing:7b isn't installed on this endpoint."),
         ("embed", "embed can't generate text, so it can't clean up dictation."),
     ],
 )
-def test_ollama_model_status_warns_about_unusable_choice(name, expected):
-    models = {"chat:latest": True, "embed:latest": False}
+def test_ollama_model_warning_only_for_unusable_choice(name, expected):
+    # Hosted servers may list names without a tag.
+    models = {"chat:latest": True, "embed:latest": False, "hosted": True}
 
-    assert settings_module._ollama_model_status(name, models) == (expected, True)
-
-
-@pytest.mark.parametrize("name", ["hosted", "hosted:latest"])
-def test_ollama_model_status_accepts_model_listed_without_tag(name):
-    assert settings_module._ollama_model_status(name, {"hosted": True}) == (
-        "1 cleanup model installed.",
-        False,
-    )
+    assert settings_module._ollama_model_warning(name, models) == expected

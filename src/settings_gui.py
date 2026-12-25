@@ -532,20 +532,17 @@ def _microphone_test_text(
     return f"{text}, fallback. Couldn't use {wanted}."
 
 
-def _ollama_model_status(model_name: str, models: dict[str, bool]) -> tuple[str, bool]:
-    """Return the text under the model picker and whether it is a warning."""
+def _ollama_model_warning(model_name: str, models: dict[str, bool]) -> str:
+    """Explain why the chosen model can't be used, or return an empty string."""
     name = model_name.strip()
     usable = {canonical_model_name(key): value for key, value in models.items()}.get(
         canonical_model_name(name)
     )
-    if name and usable is None:
-        return f"{name} isn't installed on this endpoint.", True
-    if name and not usable:
-        return f"{name} can't generate text, so it can't clean up dictation.", True
-    count = sum(models.values())
-    if not count:
-        return "No installed models can clean up dictation.", True
-    return f"{count} cleanup model{'s' if count != 1 else ''} installed.", False
+    if not name or usable:
+        return ""
+    if usable is None:
+        return f"{name} isn't installed on this endpoint."
+    return f"{name} can't generate text, so it can't clean up dictation."
 
 
 class _WindowIcon(TypedDict):
@@ -1471,8 +1468,7 @@ class SettingsWindow:
         ctk.CTkLabel(frame, text="Ollama model", anchor="w").grid(
             row=0, column=0, sticky="w"
         )
-        # Editable, so a model can still be entered while Ollama is not running.
-        self._ollama_model_menu = ctk.CTkComboBox(
+        self._ollama_model_menu = _CenteredOptionMenu(
             frame, variable=self.ollama_model_name_var, values=[]
         )
         self._ollama_model_menu.grid(row=0, column=1, sticky="ew", padx=(16, 0))
@@ -1481,7 +1477,7 @@ class SettingsWindow:
         )
         self._ollama_refresh_button.grid(row=0, column=2, padx=(8, 0))
         self._ollama_model_status_label = ctk.CTkLabel(
-            frame, text="", anchor="w", justify="left", wraplength=520
+            frame, text="", anchor="w", justify="left", wraplength=480
         )
         self._ollama_model_status_label.grid(
             row=1, column=1, columnspan=2, sticky="ew", padx=(16, 0), pady=(4, 0)
@@ -1495,6 +1491,16 @@ class SettingsWindow:
         self._ollama_model_status_label.configure(
             text=text, text_color=_NOTICE_ACCENT if warning else ("gray35", "gray70")
         )
+        if text:
+            self._ollama_model_status_label.grid()
+        else:
+            self._ollama_model_status_label.grid_remove()
+
+    def _set_ollama_refresh_busy(self, busy: bool) -> None:
+        self._ollama_refresh_button.configure(
+            state="disabled" if busy else "normal",
+            text="Loading…" if busy else "Refresh",
+        )
 
     def _reset_ollama_models(
         self, endpoint: str | None, load: queue.SimpleQueue | None
@@ -1504,7 +1510,7 @@ class SettingsWindow:
         self._ollama_models_endpoint = endpoint
         self._ollama_models_load = load
         self._ollama_model_menu.configure(values=[])
-        self._ollama_refresh_button.configure(state="disabled" if load else "normal")
+        self._set_ollama_refresh_busy(load is not None)
 
     def _on_ollama_endpoint_changed(self, *_args: str) -> None:
         # Reset This Tab can write the same endpoint, whose list is still valid.
@@ -1515,9 +1521,10 @@ class SettingsWindow:
     def _update_ollama_model_status(self, *_args: str) -> None:
         if self._ollama_models is not None:
             self._show_ollama_model_status(
-                *_ollama_model_status(
+                _ollama_model_warning(
                     self.ollama_model_name_var.get(), self._ollama_models
-                )
+                ),
+                warning=True,
             )
 
     def _refresh_ollama_models(self) -> None:
@@ -1525,7 +1532,7 @@ class SettingsWindow:
         timeout = self._ollama_timeout()
         results: queue.SimpleQueue[dict[str, bool] | None] = queue.SimpleQueue()
         self._reset_ollama_models(endpoint, load=results)
-        self._show_ollama_model_status("Loading models…")
+        self._show_ollama_model_status("")
 
         # Runs off the UI thread, so it must not hold the window or its variables.
         def load() -> None:
@@ -1544,12 +1551,10 @@ class SettingsWindow:
             except queue.Empty:
                 self.root.after(100, poll)
                 return
-            self._ollama_refresh_button.configure(state="normal")
+            self._set_ollama_refresh_busy(False)
             if models is None:
                 self._show_ollama_model_status(
-                    "Couldn't load models. Check that Ollama is running at this "
-                    "endpoint, or type a model name.",
-                    warning=True,
+                    "Couldn't load models. Check the Ollama endpoint.", warning=True
                 )
                 return
             self._ollama_models = models

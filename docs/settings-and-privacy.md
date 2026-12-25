@@ -115,9 +115,9 @@ fails, it tries again on the next hotkey press.
 can generate text. Embedding, decision, image and speech models are left out
 because they can't clean up dictation. The list loads when Settings opens with
 cleanup enabled. Click **Refresh** after you install a model or change the
-endpoint. You can also type a name, for example while Ollama isn't running. The
-line below the picker warns you if that model isn't installed or can't be used.
-A name without a tag means `:latest`, so `mistral` matches `mistral:latest`.
+endpoint. If the list can't load, your saved model stays selected. A warning
+appears below the picker if that model isn't installed or can't be used. A saved
+name without a tag means `:latest`, so `mistral` matches `mistral:latest`.
 
 ## Dictation shortcut
 
