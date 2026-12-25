@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 from httpx import ConnectTimeout, ReadTimeout
+from ollama import ResponseError
 
 from src import llm_postprocess
 from src.config import DEFAULT_OLLAMA_MODEL_NAME, DEFAULT_OLLAMA_TIMEOUT_SECONDS
@@ -348,7 +349,10 @@ class FakeOllamaPackageClient:
         return self.list_response
 
     def show(self, name):
-        return SimpleNamespace(capabilities=self.capabilities[name])
+        capabilities = self.capabilities[name]
+        if isinstance(capabilities, Exception):
+            raise capabilities
+        return SimpleNamespace(capabilities=capabilities)
 
     def chat(self, **kwargs):
         self.calls.append(kwargs)
@@ -1059,6 +1063,7 @@ def test_installed_models_marks_models_that_cannot_generate_text():
         "embed:latest": ["embedding"],
         "decide:latest": ["decision", "vision"],
         "old-server:latest": None,
+        "damaged:latest": ResponseError("could not load model", 500),
     }
     fake_client.list_response = {
         "models": [{"name": name} for name in fake_client.capabilities]
@@ -1070,4 +1075,15 @@ def test_installed_models_marks_models_that_cannot_generate_text():
         "embed:latest": False,
         "decide:latest": False,
         "old-server:latest": True,
+        "damaged:latest": True,
     }
+
+
+def test_installed_models_fails_when_the_server_stops_answering():
+    fake_client = FakeOllamaPackageClient(None)
+    fake_client.capabilities = {"chat:4b": ConnectionError("refused")}
+    fake_client.list_response = {"models": [{"name": "chat:4b"}]}
+    client = OllamaClient("http://localhost:11434", "", client=fake_client)
+
+    with pytest.raises(ConnectionError):
+        client.installed_models()

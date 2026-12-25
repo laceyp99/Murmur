@@ -1484,20 +1484,31 @@ class SettingsWindow:
         self._ollama_model_status_label.grid(
             row=1, column=1, columnspan=2, sticky="ew", padx=(16, 0), pady=(4, 0)
         )
-        self._clear_ollama_models()
+        self._ollama_models_endpoint: str | None = None
+        self._on_ollama_endpoint_changed()
         self.ollama_model_name_var.trace_add("write", self._update_ollama_model_status)
-        self.ollama_endpoint_var.trace_add("write", self._clear_ollama_models)
+        self.ollama_endpoint_var.trace_add("write", self._on_ollama_endpoint_changed)
 
     def _show_ollama_model_status(self, text: str, warning: bool = False) -> None:
         self._ollama_model_status_label.configure(
             text=text, text_color=_NOTICE_ACCENT if warning else ("gray35", "gray70")
         )
 
-    def _clear_ollama_models(self, *_args: str) -> None:
-        """Drop the list, which belongs to the endpoint it was loaded from."""
+    def _reset_ollama_models(
+        self, endpoint: str | None, load: queue.SimpleQueue | None
+    ) -> None:
+        """Empty the list and abandon any load other than the given one."""
         self._ollama_models: dict[str, bool] | None = None
+        self._ollama_models_endpoint = endpoint
+        self._ollama_models_load = load
         self._ollama_model_menu.configure(values=[])
-        self._show_ollama_model_status("Click Refresh to list installed models.")
+        self._ollama_refresh_button.configure(state="disabled" if load else "normal")
+
+    def _on_ollama_endpoint_changed(self, *_args: str) -> None:
+        # Reset This Tab can write the same endpoint, whose list is still valid.
+        if self.ollama_endpoint_var.get() != self._ollama_models_endpoint:
+            self._reset_ollama_models(endpoint=None, load=None)
+            self._show_ollama_model_status("Click Refresh to list installed models.")
 
     def _update_ollama_model_status(self, *_args: str) -> None:
         if self._ollama_models is not None:
@@ -1511,9 +1522,8 @@ class SettingsWindow:
         endpoint = self.ollama_endpoint_var.get()
         timeout = self._ollama_timeout()
         results: queue.SimpleQueue[dict[str, bool] | None] = queue.SimpleQueue()
-        self._clear_ollama_models()
+        self._reset_ollama_models(endpoint, load=results)
         self._show_ollama_model_status("Loading models…")
-        self._ollama_refresh_button.configure(state="disabled")
 
         # Runs off the UI thread, so it must not hold the window or its variables.
         def load() -> None:
@@ -1525,7 +1535,7 @@ class SettingsWindow:
                 results.put(None)
 
         def poll() -> None:
-            if self._closed:
+            if self._closed or self._ollama_models_load is not results:
                 return
             try:
                 models = results.get_nowait()
@@ -1533,8 +1543,6 @@ class SettingsWindow:
                 self.root.after(100, poll)
                 return
             self._ollama_refresh_button.configure(state="normal")
-            if self.ollama_endpoint_var.get() != endpoint:
-                return
             if models is None:
                 self._show_ollama_model_status(
                     "Couldn't load models. Check that Ollama is running at this "

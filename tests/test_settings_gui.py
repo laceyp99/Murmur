@@ -1887,6 +1887,7 @@ def ollama_models_window(monkeypatch):
     window._ollama_model_menu = Mock()
     window._ollama_refresh_button = Mock()
     window._ollama_model_status_label = Mock()
+    window._ollama_models_endpoint = None
 
     def finish_load():
         threads.Thread.call_args.kwargs["target"]()
@@ -1931,17 +1932,30 @@ def test_ollama_model_picker_keeps_typed_name_when_loading_fails(ollama_models_w
     ui.window._ollama_refresh_button.configure.assert_called_with(state="normal")
 
 
-def test_ollama_model_picker_ignores_list_from_previous_endpoint(ollama_models_window):
+def test_changing_endpoint_abandons_its_model_list(ollama_models_window):
     ui = ollama_models_window
     ui.installed_models.return_value = {"chat:latest": True}
 
     ui.window._refresh_ollama_models()
     ui.window.ollama_endpoint_var.set("http://other-host:11434")
-    ui.window._clear_ollama_models()
+    ui.window._on_ollama_endpoint_changed()
+    ui.window._ollama_refresh_button.configure.assert_called_with(state="normal")
     ui.finish_load()
 
     assert ui.choices() == []
     assert ui.status() == "Click Refresh to list installed models."
+
+
+def test_rewriting_same_endpoint_keeps_model_list(ollama_models_window):
+    ui = ollama_models_window
+    ui.installed_models.return_value = {"chat:latest": True}
+    ui.window._refresh_ollama_models()
+    ui.finish_load()
+
+    ui.window._on_ollama_endpoint_changed()
+
+    assert ui.choices() == ["chat:latest"]
+    assert ui.status() == "1 cleanup model installed."
 
 
 @pytest.mark.parametrize(
