@@ -535,7 +535,9 @@ def _microphone_test_text(
 def _ollama_model_status(model_name: str, models: dict[str, bool]) -> tuple[str, bool]:
     """Return the text under the model picker and whether it is a warning."""
     name = model_name.strip()
-    usable = models.get(canonical_model_name(name))
+    usable = {canonical_model_name(key): value for key, value in models.items()}.get(
+        canonical_model_name(name)
+    )
     if name and usable is None:
         return f"{name} isn't installed on this endpoint.", True
     if name and not usable:

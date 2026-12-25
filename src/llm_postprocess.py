@@ -314,7 +314,8 @@ class OllamaClient:
         return self._has_model(self._client)
 
     def _has_model(self, client: Any) -> bool:
-        installed = self._extract_model_names(client.list())
+        # Hosted servers such as ollama.com also list names without a tag.
+        installed = map(canonical_model_name, self._extract_model_names(client.list()))
         return canonical_model_name(self.model_name) in installed
 
     def installed_models(self) -> dict[str, bool]:
@@ -330,8 +331,10 @@ class OllamaClient:
         for name in self._extract_model_names(self._client.list()):
             try:
                 capabilities = self._client.show(name).capabilities
-            except ResponseError as exc:
-                # One damaged or restricted model must not hide the others.
+            except (ResponseError, ValueError) as exc:
+                # One damaged or restricted model must not hide the others. The
+                # package raises ValueError for replies it cannot validate, such
+                # as those without model_info from Ollama 0.14.2 and older.
                 diagnostics.debug("Ollama model details unavailable.", exception=exc)
                 capabilities = None
             models[name] = not capabilities or "completion" in capabilities

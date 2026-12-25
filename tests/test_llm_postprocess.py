@@ -1042,6 +1042,8 @@ def test_check_ollama_connection_reports_missing_model():
     ("configured", "installed", "expected"),
     [
         ("mistral", "mistral:latest", True),
+        ("mistral", "mistral", True),
+        ("mistral:latest", "mistral", True),
         ("mistral", "mistral:7b", False),
         ("mistral:7b", "mistral:latest", False),
         ("localhost:5000/mistral", "localhost:5000/mistral:latest", True),
@@ -1064,6 +1066,7 @@ def test_installed_models_marks_models_that_cannot_generate_text():
         "decide:latest": ["decision", "vision"],
         "old-server:latest": None,
         "damaged:latest": ResponseError("could not load model", 500),
+        "no-model-info:latest": ValueError("model_info: Field required"),
     }
     fake_client.list_response = {
         "models": [{"name": name} for name in fake_client.capabilities]
@@ -1076,6 +1079,7 @@ def test_installed_models_marks_models_that_cannot_generate_text():
         "decide:latest": False,
         "old-server:latest": True,
         "damaged:latest": True,
+        "no-model-info:latest": True,
     }
 
 

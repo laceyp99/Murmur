@@ -1969,3 +1969,11 @@ def test_ollama_model_status_warns_about_unusable_choice(name, expected):
     models = {"chat:latest": True, "embed:latest": False}
 
     assert settings_module._ollama_model_status(name, models) == (expected, True)
+
+
+@pytest.mark.parametrize("name", ["hosted", "hosted:latest"])
+def test_ollama_model_status_accepts_model_listed_without_tag(name):
+    assert settings_module._ollama_model_status(name, {"hosted": True}) == (
+        "1 cleanup model installed.",
+        False,
+    )
