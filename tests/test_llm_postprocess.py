@@ -1119,7 +1119,7 @@ def test_cleanup_rejects_invented_acknowledgements_and_preambles(dictation, outp
 @pytest.mark.parametrize(
     "output",
     [
-        "\"Yes,\" she said, and then, \"No.\"",
+        '"Yes," she said, and then, "No."',
         "'Yes,' she said, and then, 'No.'",
         "“Yes,” she said, and then, “No.”",
     ],
@@ -1136,10 +1136,10 @@ def test_cleanup_preserves_separate_quoted_phrases(output):
 @pytest.mark.parametrize(
     ("output", "expected"),
     [
-        ("\"Hello, world.\"", "Hello, world."),
+        ('"Hello, world."', "Hello, world."),
         ("'Hello, world.'", "Hello, world."),
         ("“Hello, world.”", "Hello, world."),
-        ("\"I'm ready.\"", "I'm ready."),
+        ('"I\'m ready."', "I'm ready."),
     ],
 )
 def test_cleanup_still_strips_unambiguous_wrapper_quotes(output, expected):
