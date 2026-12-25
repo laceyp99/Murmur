@@ -249,6 +249,12 @@ fallback and full-clip path perform final cleanup through
 `transcribe_segments()`; a completed recording receives one final cleanup path,
 not one cleanup call per live chunk.
 
+Optional Ollama cleanup normalizes wrappers before checking the output. Opening
+acknowledgements such as "sure", "certainly", and "of course" are accepted when
+they were dictated, ignoring filler words. Invented acknowledgements and
+assistant preambles are rejected. Quote wrappers are removed only when there
+are no matching quote marks inside, preserving separately quoted phrases.
+
 The recorder's full buffer is held in memory until finalization. It is not saved
 to disk unless opt-in training-data logging is enabled and non-empty final text
 is produced.

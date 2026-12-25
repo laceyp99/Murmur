@@ -107,7 +107,7 @@ FEW_SHOT_MESSAGES = [
 # and traced back to the code that produced them. Bump it whenever cleanup
 # behavior changes: prompt, few-shot examples, output normalization, or the
 # acceptance gate. A test pins a hash of the prompt and examples to this label.
-CLEANUP_VERSION = "v3"
+CLEANUP_VERSION = "v4"
 
 CONTEXT_SIZE = 4096
 CONTEXT_HEADROOM = 0.10
@@ -117,10 +117,8 @@ DISALLOWED_PREFIXES = (
     "here is the cleaned transcript",
     "cleaned transcript:",
     "corrected transcript:",
-    "certainly",
-    "sure",
-    "of course",
 )
+_ACKNOWLEDGEMENT_PREFIX = re.compile(r"(?:certainly|sure|of\s+course)\b[\s,.!:;]*")
 
 _GREETING = r"(?:hi|hey|hello|dear|good[ \t]+(?:morning|afternoon|evening))"
 _BARE_GREETING_LINE = re.compile(
@@ -557,6 +555,8 @@ class LLMPostProcessor:
                 normalized_text.startswith(opening_quote)
                 and normalized_text.endswith(closing_quote)
                 and len(normalized_text) >= 2
+                and opening_quote not in normalized_text[1:-1]
+                and closing_quote not in normalized_text[1:-1]
             ):
                 normalized_text = normalized_text[1:-1].strip()
                 break
@@ -571,6 +571,15 @@ class LLMPostProcessor:
         lowered_output = output_text.casefold()
         if lowered_output.startswith(DISALLOWED_PREFIXES):
             return False
+
+        acknowledgement = _ACKNOWLEDGEMENT_PREFIX.match(lowered_output)
+        if acknowledgement:
+            spoken = [word for word in _words(input_text) if word not in _FILLER_WORDS]
+            opening_words = _words(acknowledgement.group())
+            if spoken[: len(opening_words)] != opening_words:
+                return False
+            if lowered_output[acknowledgement.end() :].startswith(DISALLOWED_PREFIXES):
+                return False
 
         if len(output_text) > int(len(input_text) * 1.75) + 40:
             return False
