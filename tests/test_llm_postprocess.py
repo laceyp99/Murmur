@@ -1029,3 +1029,68 @@ def test_check_ollama_connection_reports_missing_model():
 
     assert result.ok is False
     assert "not installed" in result.message
+
+
+@pytest.mark.parametrize(
+    ("configured", "installed", "expected"),
+    [
+        ("mistral", ["mistral:latest"], True),
+        ("mistral", ["mistral:7b"], False),
+        ("mistral:latest", ["mistral:latest"], True),
+        ("mistral:7b", ["mistral:latest"], False),
+        ("mistral:7b", ["mistral:7b"], True),
+        ("localhost:5000/mistral", ["localhost:5000/mistral:latest"], True),
+        ("localhost:5000/mistral", ["localhost:5000/mistral:7b"], False),
+        ("localhost:5000/org/mistral:7b", ["localhost:5000/org/mistral:7b"], True),
+        ("localhost:5000/org/mistral:7b", ["localhost:5000/org/mistral:latest"], False),
+    ],
+    ids=[
+        "untagged-matches-latest",
+        "untagged-does-not-match-other-tag",
+        "explicit-latest-exact-match",
+        "explicit-tag-does-not-match-latest",
+        "explicit-tag-exact-match",
+        "registry-port-untagged-matches-latest",
+        "registry-port-untagged-does-not-match-other-tag",
+        "registry-port-explicit-tag-matches",
+        "registry-port-explicit-tag-mismatch",
+    ],
+)
+def test_ollama_client_model_availability_handles_implicit_latest_tag(
+    configured, installed, expected
+):
+    fake_client = FakeOllamaPackageClient({"response": "ignored"})
+    fake_client.list_response = {"models": [{"name": name} for name in installed]}
+    client = OllamaClient(
+        endpoint="http://localhost:11434",
+        model_name=configured,
+        client=fake_client,
+    )
+
+    assert client.is_model_available() is expected
+
+
+def test_ollama_client_warm_and_connection_check_accept_untagged_latest_model():
+    fake_client = FakeOllamaPackageClient({"response": "ignored"})
+    fake_client.list_response = {"models": [{"name": "mistral:latest"}]}
+
+    client = OllamaClient(
+        endpoint="http://localhost:11434",
+        model_name="mistral",
+        client=fake_client,
+    )
+    assert client.warm() is True
+    assert fake_client.calls[0]["model"] == "mistral"
+
+    check = check_ollama_connection(
+        endpoint="http://localhost:11434",
+        model_name="mistral",
+        client_factory=lambda endpoint, model_name, timeout: OllamaClient(
+            endpoint=endpoint,
+            model_name=model_name,
+            timeout=timeout,
+            client=fake_client,
+        ),
+    )
+    assert check.ok is True
+    assert "mistral" in check.message
