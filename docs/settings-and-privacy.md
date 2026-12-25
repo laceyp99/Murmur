@@ -116,8 +116,9 @@ can generate text. Embedding, decision, image and speech models are left out
 because they can't clean up dictation. The list loads when Settings opens with
 cleanup enabled. Click **Refresh** after you install a model or change the
 endpoint. If the list can't load, your saved model stays selected. A warning
-appears below the picker if that model isn't installed or can't be used. A saved
-name without a tag means `:latest`, so `mistral` matches `mistral:latest`.
+appears below the picker if that model isn't in the list or can't be used. If
+you typed a name without a tag in an earlier version, such as `mistral`, pick
+`mistral:latest` from the list once.
 
 ## Dictation shortcut
 

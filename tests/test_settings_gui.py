@@ -1883,7 +1883,7 @@ def ollama_models_window(monkeypatch):
     window.root = Mock()
     window.numeric_vars = make_numeric_vars()
     window.ollama_endpoint_var = FakeValue("http://localhost:11434")
-    window.ollama_model_name_var = FakeValue("chat")
+    window.ollama_model_name_var = FakeValue("chat:latest")
     window._ollama_model_menu = Mock()
     window._ollama_refresh_button = Mock()
     window._ollama_model_status_label = Mock()
@@ -1930,7 +1930,7 @@ def test_ollama_model_picker_keeps_saved_model_when_loading_fails(ollama_models_
     ui.window._refresh_ollama_models()
     ui.finish_load()
 
-    assert ui.window.ollama_model_name_var.get() == "chat"
+    assert ui.window.ollama_model_name_var.get() == "chat:latest"
     assert ui.status().startswith("Couldn't load models.")
     assert ui.refresh_state() == "normal"
 
@@ -1965,15 +1965,12 @@ def test_rewriting_same_endpoint_keeps_model_list(ollama_models_window):
 @pytest.mark.parametrize(
     ("name", "expected"),
     [
-        ("chat", ""),
-        ("hosted", ""),
-        ("hosted:latest", ""),
-        ("missing:7b", "missing:7b isn't installed on this endpoint."),
-        ("embed", "embed can't generate text, so it can't clean up dictation."),
+        ("chat:4b", ""),
+        ("missing:7b", "missing:7b isn't in the list. Pick an installed model."),
+        ("embed:1b", "embed:1b can't generate text, so it can't clean up dictation."),
     ],
 )
 def test_ollama_model_warning_only_for_unusable_choice(name, expected):
-    # Hosted servers may list names without a tag.
-    models = {"chat:latest": True, "embed:latest": False, "hosted": True}
+    models = {"chat:4b": True, "embed:1b": False}
 
     assert settings_module._ollama_model_warning(name, models) == expected

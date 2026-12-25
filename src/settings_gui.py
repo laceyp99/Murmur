@@ -34,11 +34,7 @@ from .input_devices import (
     list_input_devices,
     resolve_input_device,
 )
-from .llm_postprocess import (
-    OllamaClient,
-    canonical_model_name,
-    check_ollama_connection,
-)
+from .llm_postprocess import OllamaClient, check_ollama_connection
 from .logger import get_logger
 from .microphone_test import (
     METER_FLOOR_DBFS,
@@ -535,13 +531,11 @@ def _microphone_test_text(
 def _ollama_model_warning(model_name: str, models: dict[str, bool]) -> str:
     """Explain why the chosen model can't be used, or return an empty string."""
     name = model_name.strip()
-    usable = {canonical_model_name(key): value for key, value in models.items()}.get(
-        canonical_model_name(name)
-    )
+    usable = models.get(name)
     if not name or usable:
         return ""
     if usable is None:
-        return f"{name} isn't installed on this endpoint."
+        return f"{name} isn't in the list. Pick an installed model."
     return f"{name} can't generate text, so it can't clean up dictation."
 
 

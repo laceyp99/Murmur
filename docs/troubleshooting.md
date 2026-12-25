@@ -58,7 +58,7 @@ are taking too long to close.
 
 - Confirm Ollama is running at the configured `ollama_endpoint`.
 - Open **Settings > LLM Cleanup** and look for a warning under **Ollama model**.
-  It says if the model isn't installed or can't generate text.
+  It says if you need to pick an installed model or one that can generate text.
 - Increase `ollama_timeout_seconds` if long dictations come back without
   cleanup. Turn on **Preload Ollama model** so model loading happens during
   recording rather than inside this limit. Connecting during dictation is
