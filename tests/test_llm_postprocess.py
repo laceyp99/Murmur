@@ -528,7 +528,7 @@ def test_cleanup_prompt_changes_require_cleanup_version_bump():
     prompt_hash = hashlib.sha256(
         json.dumps([DEFAULT_SYSTEM_PROMPT, FEW_SHOT_MESSAGES]).encode("utf-8")
     ).hexdigest()[:12]
-    assert (CLEANUP_VERSION, prompt_hash) == ("v3", "bff965774328")
+    assert (CLEANUP_VERSION, prompt_hash) == ("v4", "bff965774328")
 
 
 def test_llm_post_processor_renders_vocab_under_header_in_system_message():
@@ -1029,3 +1029,121 @@ def test_check_ollama_connection_reports_missing_model():
 
     assert result.ok is False
     assert "not installed" in result.message
+
+
+@pytest.mark.parametrize(
+    ("dictation", "output"),
+    [
+        (
+            "sure I can meet tomorrow at three um does that work for you",
+            "Sure, I can meet tomorrow at three. Does that work for you?",
+        ),
+        (
+            "of course let me know if you need anything else before the the meeting",
+            "Of course. Let me know if you need anything else before the meeting.",
+        ),
+        (
+            "sure thing I'll send the invoice tonight and uh copy Dana",
+            "Sure, I'll send the invoice tonight and copy Dana.",
+        ),
+        (
+            "certainly I can send the the notes tonight",
+            "Certainly, I can send the notes tonight.",
+        ),
+        (
+            "Um, uh, sure I can send the the notes tonight",
+            "Sure, I can send the notes tonight.",
+        ),
+        (
+            "of uh course I can send the the notes tonight",
+            "Of course, I can send the notes tonight.",
+        ),
+        (
+            "surely we can send the the notes tonight",
+            "Surely we can send the notes tonight.",
+        ),
+        (
+            "surefooted hikers can cross this path",
+            "Surefooted hikers can cross this path.",
+        ),
+        ("SURE I can send the notes tonight", "Sure, I can send the notes tonight."),
+    ],
+)
+def test_cleanup_accepts_dictated_acknowledgements(dictation, output):
+    result = LLMPostProcessor(ScriptedClient(output)).process(dictation)
+
+    assert result.status == "success"
+    assert result.text == output
+
+
+@pytest.mark.parametrize(
+    ("dictation", "output"),
+    [
+        ("I can send the notes tonight", "Sure, I can send the notes tonight."),
+        ("I can send the notes tonight", "Certainly, I can send the notes tonight."),
+        ("I can send the notes tonight", "Of course, I can send the notes tonight."),
+        ("surely I can send the notes tonight", "Sure, I can send the notes tonight."),
+        (
+            "I am sure I can send the notes tonight",
+            "Sure, I can send the notes tonight.",
+        ),
+        (
+            "certainly I can send the notes tonight",
+            "Sure, I can send the notes tonight.",
+        ),
+        (
+            "sure I can send the notes tonight",
+            "Sure, here's the cleaned transcript: I can send the notes tonight.",
+        ),
+        (
+            "certainly I can send the notes tonight",
+            "Certainly. Here is the cleaned transcript: I can send the notes tonight.",
+        ),
+        (
+            "of course I can send the notes tonight",
+            "Of course:\n\nHere is the cleaned transcript: I can send the notes tonight.",
+        ),
+        (
+            "sure I can send the notes tonight",
+            "Here's the cleaned transcript: Sure, I can send the notes tonight.",
+        ),
+    ],
+)
+def test_cleanup_rejects_invented_acknowledgements_and_preambles(dictation, output):
+    result = LLMPostProcessor(ScriptedClient(output)).process(dictation)
+
+    assert result.status == "failed"
+    assert result.text == dictation
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        "\"Yes,\" she said, and then, \"No.\"",
+        "'Yes,' she said, and then, 'No.'",
+        "“Yes,” she said, and then, “No.”",
+    ],
+)
+def test_cleanup_preserves_separate_quoted_phrases(output):
+    result = LLMPostProcessor(ScriptedClient(output)).process(
+        "yes she said and then no"
+    )
+
+    assert result.status == "success"
+    assert result.text == output
+
+
+@pytest.mark.parametrize(
+    ("output", "expected"),
+    [
+        ("\"Hello, world.\"", "Hello, world."),
+        ("'Hello, world.'", "Hello, world."),
+        ("“Hello, world.”", "Hello, world."),
+        ("\"I'm ready.\"", "I'm ready."),
+    ],
+)
+def test_cleanup_still_strips_unambiguous_wrapper_quotes(output, expected):
+    result = LLMPostProcessor(ScriptedClient(output)).process(expected)
+
+    assert result.status == "success"
+    assert result.text == expected

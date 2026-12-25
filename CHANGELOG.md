@@ -7,6 +7,13 @@ Release versions are declared in `pyproject.toml`.
 
 ## [Unreleased]
 
+## [0.2.19] - 2026-12-24
+
+### Fixed
+
+- Ollama cleanup now accepts dictated openings such as "sure" and "of course", while still rejecting invented assistant preambles.
+- Cleanup preserves separately quoted phrases instead of removing their first and last quote marks.
+
 ## [0.2.18] - 2026-12-22
 
 ### Fixed
