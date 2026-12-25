@@ -68,9 +68,12 @@ are taking too long to close.
 
 ### Slow transcription
 
-- Verify CUDA is available if you have an NVIDIA GPU.
 - Use a smaller Whisper model such as `tiny` or `base`.
-- Check startup output for `Device: cuda`.
+- If you installed a release build, transcription runs on the CPU, even with an
+  NVIDIA GPU. To use the GPU, make a
+  [local GPU build](getting-started.md#local-gpu-build).
+- If you run from source with an NVIDIA GPU, verify that CUDA is available and
+  check the console at startup for `Transcription device device=cuda`.
 
 ## Diagnose packaged model loading (maintainers)
 

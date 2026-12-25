@@ -320,9 +320,10 @@ over the arrow for **Retry copy** or the X for **Discard transcription**.
 Retry before starting another dictation. Starting one discards the pending text.
 
 If murmur cannot register your saved hotkey, it tries
-`ctrl+shift+space` at startup. An amber pill shows `Hotkey reset to
-ctrl+shift+space` for about 5 seconds, and the Settings banner repeats the
-reason.
+`ctrl+shift+space` at startup and keeps your preferred shortcut for the next
+launch. An amber pill shows `Using temporary shortcut ctrl+shift+space` for
+about 5 seconds. See
+[shortcut recovery](settings-and-privacy.md#shortcut-recovery) for next steps.
 
 By default, the microphone opens on the hotkey and closes between recordings.
 If your first words get cut off, turn on **Settings > General > Keep microphone
