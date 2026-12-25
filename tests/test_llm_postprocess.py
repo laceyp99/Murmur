@@ -347,6 +347,9 @@ class FakeOllamaPackageClient:
     def list(self):
         return self.list_response
 
+    def show(self, name):
+        return SimpleNamespace(capabilities=self.capabilities[name])
+
     def chat(self, **kwargs):
         self.calls.append(kwargs)
         return self.chat_response
@@ -1047,3 +1050,24 @@ def test_untagged_model_name_means_latest(configured, installed, expected):
 
     assert client.is_model_available() is expected
     assert client.warm() is expected
+
+
+def test_installed_models_marks_models_that_cannot_generate_text():
+    fake_client = FakeOllamaPackageClient(None)
+    fake_client.capabilities = {
+        "chat:4b": ["completion", "vision", "tools"],
+        "embed:latest": ["embedding"],
+        "decide:latest": ["decision", "vision"],
+        "old-server:latest": None,
+    }
+    fake_client.list_response = {
+        "models": [{"name": name} for name in fake_client.capabilities]
+    }
+    client = OllamaClient("http://localhost:11434", "", client=fake_client)
+
+    assert client.installed_models() == {
+        "chat:4b": True,
+        "embed:latest": False,
+        "decide:latest": False,
+        "old-server:latest": True,
+    }

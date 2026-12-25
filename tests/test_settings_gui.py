@@ -1868,3 +1868,90 @@ def test_microphone_test_reports_disconnect_and_greys_out_during_capture():
     ]
     assert [call.kwargs for call in state_calls] == [{"state": "disabled"}]
     assert window._draw_microphone_meter.call_args.kwargs == {"disabled": True}
+
+
+@pytest.fixture
+def ollama_models_window(monkeypatch):
+    """Window whose model loads run only when the test calls the thread target."""
+    threads = Mock()
+    monkeypatch.setattr(settings_module, "threading", threads)
+    monkeypatch.setattr(settings_module, "diagnostics", Mock())
+    client = Mock()
+    monkeypatch.setattr(settings_module, "OllamaClient", client)
+    window = settings_module.SettingsWindow.__new__(settings_module.SettingsWindow)
+    window._closed = False
+    window.root = Mock()
+    window.numeric_vars = make_numeric_vars()
+    window.ollama_endpoint_var = FakeValue("http://localhost:11434")
+    window.ollama_model_name_var = FakeValue("chat")
+    window._ollama_model_menu = Mock()
+    window._ollama_refresh_button = Mock()
+    window._ollama_model_status_label = Mock()
+
+    def finish_load():
+        threads.Thread.call_args.kwargs["target"]()
+        window.root.after.call_args.args[1]()
+
+    return SimpleNamespace(
+        window=window,
+        installed_models=client.return_value.installed_models,
+        finish_load=finish_load,
+        choices=lambda: window._ollama_model_menu.configure.call_args.kwargs["values"],
+        status=lambda: window._ollama_model_status_label.configure.call_args.kwargs[
+            "text"
+        ],
+    )
+
+
+def test_ollama_model_picker_lists_only_usable_models(ollama_models_window):
+    ui = ollama_models_window
+    ui.installed_models.return_value = {
+        "chat:latest": True,
+        "embed:latest": False,
+        "big:9b": True,
+    }
+
+    ui.window._refresh_ollama_models()
+    ui.finish_load()
+
+    assert ui.choices() == ["big:9b", "chat:latest"]
+    assert ui.status() == "2 cleanup models installed."
+    ui.window._ollama_refresh_button.configure.assert_called_with(state="normal")
+
+
+def test_ollama_model_picker_keeps_typed_name_when_loading_fails(ollama_models_window):
+    ui = ollama_models_window
+    ui.installed_models.side_effect = ConnectionError("refused")
+
+    ui.window._refresh_ollama_models()
+    ui.finish_load()
+
+    assert ui.window.ollama_model_name_var.get() == "chat"
+    assert ui.status().startswith("Couldn't load models.")
+    ui.window._ollama_refresh_button.configure.assert_called_with(state="normal")
+
+
+def test_ollama_model_picker_ignores_list_from_previous_endpoint(ollama_models_window):
+    ui = ollama_models_window
+    ui.installed_models.return_value = {"chat:latest": True}
+
+    ui.window._refresh_ollama_models()
+    ui.window.ollama_endpoint_var.set("http://other-host:11434")
+    ui.window._clear_ollama_models()
+    ui.finish_load()
+
+    assert ui.choices() == []
+    assert ui.status() == "Click Refresh to list installed models."
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("missing:7b", "missing:7b isn't installed on this endpoint."),
+        ("embed", "embed can't generate text, so it can't clean up dictation."),
+    ],
+)
+def test_ollama_model_status_warns_about_unusable_choice(name, expected):
+    models = {"chat:latest": True, "embed:latest": False}
+
+    assert settings_module._ollama_model_status(name, models) == (expected, True)

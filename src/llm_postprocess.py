@@ -316,6 +316,21 @@ class OllamaClient:
         installed = self._extract_model_names(client.list())
         return canonical_model_name(self.model_name) in installed
 
+    def installed_models(self) -> dict[str, bool]:
+        """Map each installed model name to whether it can generate text.
+
+        Embedding, decision, image and speech models lack the "completion"
+        capability. Servers too old to report capabilities get the benefit of
+        the doubt.
+        """
+        models = {}
+        # The package drops the capabilities that /api/tags returns, so ask
+        # for each model.
+        for name in self._extract_model_names(self._client.list()):
+            capabilities = self._client.show(name).capabilities
+            models[name] = not capabilities or "completion" in capabilities
+        return models
+
     def warm(self, keep_alive: str = "10m") -> bool:
         """Load an already-installed model into memory without downloading it."""
         if not self._has_model(self._warmup_client):
