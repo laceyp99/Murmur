@@ -214,6 +214,12 @@ def strip_invented_greeting(
     return output
 
 
+def canonical_model_name(model_name: str) -> str:
+    """Append Ollama's implicit ':latest' tag when no tag follows the last '/'."""
+    _, _, tail = model_name.rpartition("/")
+    return model_name if ":" in tail else f"{model_name}:latest"
+
+
 class OllamaClient:
     """Thin wrapper around the Ollama Python client."""
 
@@ -307,7 +313,8 @@ class OllamaClient:
         return self._has_model(self._client)
 
     def _has_model(self, client: Any) -> bool:
-        return self.model_name in self._extract_model_names(client.list())
+        installed = self._extract_model_names(client.list())
+        return canonical_model_name(self.model_name) in installed
 
     def warm(self, keep_alive: str = "10m") -> bool:
         """Load an already-installed model into memory without downloading it."""

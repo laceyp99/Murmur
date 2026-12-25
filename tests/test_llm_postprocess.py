@@ -1029,3 +1029,21 @@ def test_check_ollama_connection_reports_missing_model():
 
     assert result.ok is False
     assert "not installed" in result.message
+
+
+@pytest.mark.parametrize(
+    ("configured", "installed", "expected"),
+    [
+        ("mistral", "mistral:latest", True),
+        ("mistral", "mistral:7b", False),
+        ("mistral:7b", "mistral:latest", False),
+        ("localhost:5000/mistral", "localhost:5000/mistral:latest", True),
+    ],
+)
+def test_untagged_model_name_means_latest(configured, installed, expected):
+    fake_client = FakeOllamaPackageClient(None)
+    fake_client.list_response = {"models": [{"name": installed}]}
+    client = OllamaClient("http://localhost:11434", configured, client=fake_client)
+
+    assert client.is_model_available() is expected
+    assert client.warm() is expected
