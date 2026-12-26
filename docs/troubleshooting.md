@@ -72,8 +72,11 @@ are taking too long to close.
 - If you installed a release build, transcription runs on the CPU, even with an
   NVIDIA GPU. To use the GPU, make a
   [local GPU build](getting-started.md#local-gpu-build).
-- If you run from source with an NVIDIA GPU, verify that CUDA is available and
-  check the console at startup for `Transcription device device=cuda`.
+- To confirm GPU use in a source run or local GPU build, check the console at
+  startup for `Transcription device device=cuda`. Without a console, turn on
+  [diagnostic logs](settings-and-privacy.md#diagnostic-logs), restart murmur,
+  and look for the same text in `murmur.log`. If a source run shows
+  `device=cpu`, check the [CUDA setup](getting-started.md#install-from-source).
 
 ## Diagnose packaged model loading (maintainers)
 
