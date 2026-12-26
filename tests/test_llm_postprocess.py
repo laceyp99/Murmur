@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 from httpx import ConnectTimeout, ReadTimeout
+from ollama import ResponseError
 
 from src import llm_postprocess
 from src.config import DEFAULT_OLLAMA_MODEL_NAME, DEFAULT_OLLAMA_TIMEOUT_SECONDS
@@ -346,6 +347,12 @@ class FakeOllamaPackageClient:
 
     def list(self):
         return self.list_response
+
+    def show(self, name):
+        capabilities = self.capabilities[name]
+        if isinstance(capabilities, Exception):
+            raise capabilities
+        return SimpleNamespace(capabilities=capabilities)
 
     def chat(self, **kwargs):
         self.calls.append(kwargs)
@@ -1029,3 +1036,38 @@ def test_check_ollama_connection_reports_missing_model():
 
     assert result.ok is False
     assert "not installed" in result.message
+
+
+def test_installed_models_marks_models_that_cannot_generate_text():
+    fake_client = FakeOllamaPackageClient(None)
+    fake_client.capabilities = {
+        "chat:4b": ["completion", "vision", "tools"],
+        "embed:latest": ["embedding"],
+        "decide:latest": ["decision", "vision"],
+        "old-server:latest": None,
+        "damaged:latest": ResponseError("could not load model", 500),
+        "no-model-info:latest": ValueError("model_info: Field required"),
+    }
+    fake_client.list_response = {
+        "models": [{"name": name} for name in fake_client.capabilities]
+    }
+    client = OllamaClient("http://localhost:11434", "", client=fake_client)
+
+    assert client.installed_models() == {
+        "chat:4b": True,
+        "embed:latest": False,
+        "decide:latest": False,
+        "old-server:latest": True,
+        "damaged:latest": True,
+        "no-model-info:latest": True,
+    }
+
+
+def test_installed_models_fails_when_the_server_stops_answering():
+    fake_client = FakeOllamaPackageClient(None)
+    fake_client.capabilities = {"chat:4b": ConnectionError("refused")}
+    fake_client.list_response = {"models": [{"name": "chat:4b"}]}
+    client = OllamaClient("http://localhost:11434", "", client=fake_client)
+
+    with pytest.raises(ConnectionError):
+        client.installed_models()

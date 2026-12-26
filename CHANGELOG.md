@@ -7,6 +7,12 @@ Release versions are declared in `pyproject.toml`.
 
 ## [Unreleased]
 
+## [0.2.19] - 2026-12-25
+
+### Added
+
+- **Settings > LLM Cleanup** lists the Ollama models installed on your endpoint, so you pick one instead of typing its exact name. Models that can't generate text, such as embedding and decision models, are left out. If you typed a name without a tag before, such as `mistral`, pick `mistral:latest` from the list once so Murmur can find and preload it.
+
 ## [0.2.18] - 2026-12-22
 
 ### Fixed

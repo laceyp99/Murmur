@@ -95,8 +95,9 @@ ollama pull qwen3.5:4b
 
 Start Ollama using its desktop service or with `ollama serve`. If the service,
 model, or request is unavailable, murmur keeps the locally cleaned transcript
-and continues finalization. Use **Settings > LLM Cleanup > Test Ollama
-Connection** to check an endpoint and model.
+and continues finalization. To use another installed model, pick it under
+**Settings > LLM Cleanup > Ollama model**. **Test Ollama Connection** checks the
+endpoint and model.
 
 ## Launch
 
